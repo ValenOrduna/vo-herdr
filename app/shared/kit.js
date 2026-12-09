@@ -278,7 +278,7 @@ export function closeTerminal(pane, terminal, name) {
 
 // The window, part by part, for the guide (⌘/).
 export const GUIDE = [
-  ["Barra lateral · Proyectos", "Cada proyecto es una carpeta abierta. Clic: lo abre. Flecha: muestra sus terminales y agentes. Clic derecho o ⋯: acciones (agente, rama, tablero, ocultar, quitar de Herdr)."],
+  ["Barra lateral · Proyectos", "Cada tarjeta es un proyecto (una carpeta); la del borde amarillo es la que estás viendo. Adentro: sus agentes y sus terminales, por separado. Flecha: plegar. Clic derecho o ⋯: acciones (agente, rama, tablero, ocultar, quitar de Herdr)."],
   ["Barra lateral · Agentes", "Todos los agentes vivos, primero los que te esperan. Pasá el mouse para fijar o cerrar. ⌘J va al que más espera."],
   ["Pestañas (arriba)", "Las terminales del proyecto activo. El punto rojo te espera, el verde terminó, el círculo trabaja. Clic del medio o × cierra."],
   ["Paneles (arriba a la derecha)", "VO: tickets y gate del proyecto (⌘⇧V). Límites: uso de Claude y Codex (⌘⇧U). Archivos (⌘⇧E). Cambios de git (⌘⇧G)."],

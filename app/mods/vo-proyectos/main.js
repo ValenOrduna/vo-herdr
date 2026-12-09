@@ -317,7 +317,8 @@ export default class VoProyectos extends View {
     return null;
   }
 
-  child(t, s, p, indent) {
+  // One terminal inside a project card. Agents show their state; idle ones a hollow dot.
+  child(t, s, p, agent) {
     const kind = kindOf(p);
     const tab = (s.tabs ?? []).find((x) => x.id === p.tab);
     const name = terminalName(p, kind);
@@ -326,8 +327,9 @@ export default class VoProyectos extends View {
     const hovered = this.hover === id;
     const extra = tab?.named && ![name, p.program?.name].some((n) => n?.toLowerCase() === tab.name.toLowerCase()) ? tab.name : "";
     const menu = () => openMenu("terminal", { space: s.id, pane: p.pane, terminal: p.terminal, tab: p.tab, name: extra || name });
-    return h_flex().id(`vp-${p.pane}`).h(27).flex_none().items_center().gap(6).pl(indent).pr(4).rounded(7).cursor_pointer()
-      .when(on, (el) => el.bg(t.raised))
+    const tag = this.stateTag(t, p.status);
+    return h_flex().id(`vp-${p.pane}`).h(26).flex_none().items_center().gap(7).pl(8).pr(3).rounded(6).cursor_pointer()
+      .when(on, (el) => el.bg(t.selected))
       .when(!on, (el) => el.hover((x) => x.bg(t.hover)))
       .on_hover((h, cx) => this.setHover(id, h, cx))
       .on_click(() => this.focusPane(s, p))
@@ -336,69 +338,92 @@ export default class VoProyectos extends View {
       .child(h_flex().flex_1().min_w(0).gap(6).items_center().text_size(12.5)
         .child(div().flex_initial().min_w(0).truncate().text_color(on ? t.foreground : t.muted).font_medium().child(name))
         .when(Boolean(extra), (el) => el.child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(extra))))
-      .when(!hovered && Boolean(this.stateTag(t, p.status)), (el) => el.child(this.stateTag(t, p.status)))
+      .when(!hovered && Boolean(tag), (el) => el.child(tag))
+      .when(!hovered && !tag && agent, (el) => el.child(div().id(`vp-idle-${p.pane}`).size(6).flex_none().mr(4).rounded(3)
+        .border_1().border_color(t.dim).tooltip("Sin tarea: espera que le escribas")))
       .when(hovered, (el) => el
-        .child(this.iconButton(t, `vp-close-${p.pane}`, ICON("x"), "Cerrar terminal", () => closeTerminal(p.pane, p.terminal, extra || name)))
+        .child(this.iconButton(t, `vp-close-${p.pane}`, ICON("x"), "Cerrar", () => closeTerminal(p.pane, p.terminal, extra || name)))
         .child(this.iconButton(t, `vp-more-${p.pane}`, "more", "Más acciones (o clic derecho)", menu)));
   }
 
+  // A small group title inside a card: "AGENTES 3".
+  groupLabel(t, text, count) {
+    return h_flex().h(20).flex_none().pl(8).pr(6).gap(6).items_center().text_size(10).font_semibold().text_color(t.dim)
+      .child(div().child(text.toUpperCase()))
+      .child(div().opacity(0.7).child(String(count)));
+  }
+
+  // One project = one card: header (name, status, actions), a line with branch / changes / VO,
+  // then its agents and its plain terminals in two labeled groups. Folded, a one-line summary.
   project(t, r, ps, colors, idx, hidden, live) {
     const { s, g, depth } = r;
     const open = this.isOpen(s);
     const kids = ps.filter((p) => p.terminal && !hidden.has(p.terminal) && (s.tabs ?? []).some((x) => x.id === p.tab)
       && (!this.query || s.name.toLowerCase().includes(this.query) || terminalName(p).toLowerCase().includes(this.query)));
+    const isAgent = (p) => Boolean(p.program?.agent || kindOf(p));
+    const agentKids = kids.filter(isAgent);
+    const shellKids = kids.filter((p) => !isAgent(p));
     const color = colors[s.id] ?? PALETTE[idx % PALETTE.length];
     const fill = color.startsWith("#") ? color : (MARK[color] ?? t[color] ?? t.dim);
     const branch = s.branch ?? "";
     const dirty = g ? this.dirty[g.top] ?? 0 : 0;
     const vo = g ? this.boards[g.top] : null;
-    const left = depth ? 18 : 0;
     const id = `space-${s.id}`;
     const hovered = this.hover === id;
     const mine = live.filter((a) => a.space === s.id);
     const status = this.projectStatus(t, s, mine);
     const mainBranch = branch === "main" || branch === "master";
-    const hasMeta = Boolean(branch) || dirty > 0 || Boolean(vo);
-    const row = v_flex().id(`vp-space-${s.id}`).flex_none().justify_center().pl(6 + left).pr(4).py(hasMeta ? 5 : 0)
-      .min_h(32).rounded(8).cursor_pointer()
-      .when(s.active, (el) => el.bg(t.selected))
+    const summary = [
+      agentKids.length ? `${agentKids.length} agente${agentKids.length > 1 ? "s" : ""}` : "",
+      shellKids.length ? `${shellKids.length} terminal${shellKids.length > 1 ? "es" : ""}` : "",
+    ].filter(Boolean).join(" · ") || "Sin terminales";
+
+    const header = v_flex().id(`vp-space-${s.id}`).flex_none().gap(3).px(8).py(8).rounded(9).cursor_pointer()
       .when(!s.active, (el) => el.hover((x) => x.bg(t.hover)))
       .on_hover((h, cx) => this.setHover(id, h, cx))
       .on_click(() => run("space.select", { id: s.id }))
       .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openMenu("project", { space: s.id }); })
-      .child(h_flex().h(22).items_center().gap(6)
-        .child(div().id(`vp-chev-${s.id}`).size(18).flex_none().flex().items_center().justify_center().rounded(5)
-          .hover((x) => x.bg(t.raised)).tooltip(open ? "Ocultar terminales" : "Ver terminales")
-          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-          .on_click((_e, cx) => { cx.stop_propagation(); this.toggle(s, cx); })
-          .child(svg(ICON(`chevron-${open ? "down" : "right"}`)).size(11).text_color(t.dim)))
-        .child(depth ? svg(ICON("git-branch")).size(11).flex_none().text_color(fill) : div().size(9).flex_none().rounded(5).bg(fill))
-        .child(div().flex_1().min_w(0).truncate().text_size(13).font_semibold()
+      .child(h_flex().h(22).items_center().gap(7)
+        .child(depth ? svg(ICON("git-branch")).size(12).flex_none().text_color(fill) : div().size(10).flex_none().rounded(5).bg(fill))
+        .child(div().flex_1().min_w(0).truncate().text_size(13.5).font_semibold()
           .text_color(s.active ? t.foreground : t.muted).child(s.name))
         .when(!hovered && Boolean(status), (el) => el.child(status))
         .when(hovered, (el) => el
           .child(this.iconButton(t, `vp-add-${s.id}`, ICON("plus"), "Nuevo agente en este proyecto (⌘N)", () => this.add("agente", s)))
           .child(this.iconButton(t, `vp-menu-${s.id}`, "more", "Acciones: rama, tablero, ocultar, quitar… (o clic derecho)",
-            () => openMenu("project", { space: s.id })))))
-      .when(hasMeta, (el) => el.child(h_flex().h(16).pl(24).gap(6).items_center().text_size(11).text_color(t.dim)
+            () => openMenu("project", { space: s.id }))))
+        .child(div().id(`vp-chev-${s.id}`).size(20).flex_none().flex().items_center().justify_center().rounded(5)
+          .hover((x) => x.bg(t.raised)).tooltip(open ? "Plegar" : "Desplegar: ver agentes y terminales")
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .on_click((_e, cx) => { cx.stop_propagation(); this.toggle(s, cx); })
+          .child(svg(ICON(`chevron-${open ? "down" : "right"}`)).size(11).text_color(t.dim))))
+      .child(h_flex().h(17).pl(17).gap(6).items_center().text_size(11).text_color(t.dim)
         .when(Boolean(branch), (el) => el.child(h_flex().id(`vp-branch-${s.id}`).flex_initial().min_w(0).gap(3).items_center()
           .tooltip(`Rama: ${branch}`)
           .child(svg(ICON("branch")).size(10).flex_none().text_color(mainBranch ? t.dim : t.accent))
           .child(div().min_w(0).truncate().text_color(mainBranch ? t.dim : t.muted).child(branch))))
+        .when(!branch, (el) => el.child(div().min_w(0).truncate().child(depth ? "worktree" : "sin git")))
         .when(dirty > 0, (el) => el.child(div().id(`vp-dirty-${s.id}`).flex_none().text_color(t.done)
           .tooltip(`${dirty} archivo${dirty > 1 ? "s" : ""} sin commitear`).child(`±${dirty}`)))
         .child(div().flex_1())
-        .when(Boolean(vo), (el) => el.child(this.voChip(t, s, vo)))));
-    const pad = 6 + left + 24;
-    const kidRows = open
-      ? (kids.length
-        ? kids.map((p) => this.child(t, s, p, pad))
-        : [h_flex().id(`vp-empty-${s.id}`).h(26).flex_none().pl(pad).gap(6).items_center().text_size(11.5).text_color(t.dim)
-          .child("Sin terminales ·")
-          .child(div().id(`vp-empty-add-${s.id}`).text_color(t.accent).cursor_pointer().hover((x) => x.opacity(0.8))
-            .on_click(() => this.add("agente", s)).child("abrir un agente"))])
-      : [];
-    return [row, ...kidRows];
+        .when(Boolean(vo), (el) => el.child(this.voChip(t, s, vo))))
+      .when(!open, (el) => el.child(div().pl(17).text_size(11).text_color(t.dim).child(summary)));
+
+    const body = !open ? null : v_flex().flex_none().px(4).pt(4).pb(6).gap(1).border_t_1().border_color(t.border)
+      .when(!kids.length, (el) => el.child(h_flex().id(`vp-empty-${s.id}`).h(26).pl(8).gap(6).items_center().text_size(11.5).text_color(t.dim)
+        .child("Sin terminales ·")
+        .child(div().id(`vp-empty-add-${s.id}`).text_color(t.accent).cursor_pointer().hover((x) => x.opacity(0.8))
+          .on_click(() => this.add("agente", s)).child("abrir un agente"))))
+      .when(agentKids.length > 0, (el) => el.child(this.groupLabel(t, "Agentes", agentKids.length))
+        .children(agentKids.map((p) => this.child(t, s, p, true))))
+      .when(shellKids.length > 0, (el) => el.child(this.groupLabel(t, "Terminales", shellKids.length).when(agentKids.length > 0, (x) => x.mt(4)))
+        .children(shellKids.map((p) => this.child(t, s, p, false))));
+
+    return v_flex().id(`vp-card-${s.id}`).flex_none().when(depth > 0, (el) => el.ml(14))
+      .rounded(10).border_1().border_color(s.active ? t.accent : t.border)
+      .bg(s.active ? t.background : t.chrome)
+      .child(header)
+      .when(Boolean(body), (el) => el.child(body));
   }
 
   runningSection(t, entries, spaceById, paneByAddress) {
@@ -515,10 +540,10 @@ export default class VoProyectos extends View {
         .on_key_down((e, cx) => { if (e.key === "escape") { this.toggleFilter(cx); cx.stop_propagation(); } })
         .child(Input.new(this.filter).h(28).px(8).rounded(7).border_1().border_color(t.input).bg(t.background)
           .text_size(12).text_color(t.foreground))))
-      .child(v_flex().flex_1().min_h(0).px(8).pb(10).gap(1).overflow_y_scrollbar().track_scroll(this.scroll)
+      .child(v_flex().flex_1().min_h(0).px(8).pt(2).pb(10).gap(6).overflow_y_scrollbar().track_scroll(this.scroll)
         .when(!all.length, (el) => el.child(this.emptyState(t)))
         .when(Boolean(q) && !rows.length, (el) => el.child(div().px(10).py(6).text_size(11.5).text_color(t.dim).child(`Nada coincide con «${q}».`)))
-        .children(rows.flatMap((r, i) => this.project(t, r, ps, colors, i, hidden.terminals, live)))
+        .children(rows.map((r, i) => this.project(t, r, ps, colors, i, hidden.terminals, live)))
         .when(hiddenItems.length > 0 && !q, (el) => el.child(this.hiddenSection(t, hiddenItems))))
       .child(this.runningSection(t, active, spaceById, paneByAddress));
   }
