@@ -1,10 +1,14 @@
 // VO limits ("Límites"): 5 h and weekly usage windows for Claude and Codex, read from the
 // usage widget's JSON files (read only), plus today's cost per agent. Antigravity has no limit data.
+// Both sources are optional: ~/usage-widget/*.json for limits, `ccusage` (on PATH) for cost.
+// A window crossing 90 % posts one toast per reset.
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { exec, theme, window, checking, home, readTextFile } from "herdr";
+import { exec, theme, window, checking, home, readTextFile, notify } from "herdr";
 
-const CCUSAGE = "/opt/homebrew/bin/ccusage";
+const CCUSAGE = ["ccusage", "/opt/homebrew/bin/ccusage", "/usr/local/bin/ccusage"];
+const ALERT_AT = 90;
+const ALERTED = "vo-usage.alerted";
 const AGENTS = [
   { key: "claude", name: "Claude", color: "#D97757" },
   { key: "codex", name: "Codex", color: "#10A37F" },
@@ -42,14 +46,17 @@ const readJson = async (name) => {
   try { text = await readTextFile(path); } catch {}
   if (text == null) {
     const r = await exec("/bin/cat", [path]);
-    if (r.code !== 0) throw new Error(`no se pudo leer ${name}`);
+    if (r.code !== 0) throw new Error(`falta ~/usage-widget/${name}`);
     text = r.stdout;
   }
   return JSON.parse(text);
 };
 const ccusage = async () => {
-  const r = await exec(CCUSAGE, ["daily", "--json", "--by-agent", "--since", today()], { timeout: 90000 });
-  if (r.code !== 0) throw new Error("ccusage failed");
+  let r = null;
+  for (const bin of CCUSAGE) {
+    try { r = await exec(bin, ["daily", "--json", "--by-agent", "--since", today()], { timeout: 90000 }); break; } catch {}
+  }
+  if (!r || r.code !== 0) throw new Error("ccusage no está instalado");
   const out = {};
   for (const row of JSON.parse(r.stdout).daily ?? []) {
     for (const a of row.agents ?? []) {
@@ -98,9 +105,29 @@ export default class VoUsage extends View {
       this.limits = limits;
       if (costs.status === "fulfilled") this.costs = costs.value;
       this.error = Object.keys(limits).length ? "" : String(errors[0]?.message ?? "sin datos").slice(0, 80);
+      this.alert(limits);
       this.loading = false;
       cx.notify();
     });
+  }
+
+  // One toast per agent, window and reset when usage crosses ALERT_AT.
+  alert(limits) {
+    let seen;
+    try { seen = new Set(JSON.parse(localStorage.getItem(ALERTED) ?? "[]")); } catch { seen = new Set(); }
+    const before = seen.size;
+    for (const a of AGENTS) {
+      const d = limits[a.key];
+      if (!d) continue;
+      for (const [label, w] of [["5 h", d.w5], ["semana", d.wk]]) {
+        if (w.pct == null || w.reset == null || w.reset <= Date.now() || w.pct < ALERT_AT) continue;
+        const key = `${a.key}:${label}:${w.reset}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        notify({ title: `${a.name} al ${Math.round(w.pct)} % (${label})`, body: `Reinicia en ${span(w.reset - Date.now())}.`, level: "warning", timeout: 8000 });
+      }
+    }
+    if (seen.size !== before) localStorage.setItem(ALERTED, JSON.stringify([...seen].slice(-40)));
   }
 
   // One window: label, reset text, percent used, bar.
@@ -134,7 +161,7 @@ export default class VoUsage extends View {
   render() {
     const t = theme();
     const agy = this.costs.antigravity;
-    return v_flex().id("vo-usage").size_full().px(16).py(10).gap(6).border_t_1().border_color(t.border).overflow_hidden()
+    return v_flex().id("vo-usage").size_full().px(16).py(10).gap(6).bg(t.background).overflow_hidden()
       .child(h_flex().id("u-head").h(22).flex_none().items_center().gap(8)
         .child(div().flex_1().text_size(11.5).font_semibold().text_color(t.dim).child("Límites"))
         .child(h_flex().id("u-refresh").h(20).px(7).items_center().rounded(5).text_size(11).cursor_pointer()
