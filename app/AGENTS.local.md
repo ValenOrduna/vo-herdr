@@ -7,13 +7,15 @@ next install (the installer backs them up to `.vo-herdr-backups/` first).
 
 - Layout `layouts/vo.json` (clone of `main`): Inter / JetBrains Mono, themes paper/graphite,
   amber accent `#F5B94F`. Sidebar: `vo-brand` (logo → shortcuts sheet, + Agente, + Proyecto) and
-  `vo-proyectos`. Top bar: `vo-tabs`. Right panel stack: `vo-board`, `vo-usage`, files, changes.
+  `vo-proyectos`. Top bar: `vo-tabs`. Overlays: `vo-menu` (context menus), `vo-confirm`. Right panel stack: `vo-board`, `vo-usage`, files, changes.
 - `vo-tabs` is also the command router: keys.json binds `vo-tabs.<command>` (agent, project,
-  branch, next-step, attention, shortcuts, panel-vo, panel-usage, panel-files, panel-changes)
+  branch, next-step, attention, shortcuts, hide-project, remove-project, panel-vo, panel-usage,
+  panel-files, panel-changes)
   and its mod.json lists them in the palette. It sets the Dock badge (agents waiting) and the
   window title.
-- `vo-proyectos`: projects with VO board chip, uncommitted file count, branch, nested
-  worktrees, terminals and agents; reversible hiding (localStorage, pruned when ids are gone);
+- `vo-proyectos`: two-line project rows (status; branch, uncommitted count, VO chip), nested
+  worktrees, terminals and agents, hover actions, filter; reversible hiding (`shared` key
+  `vo.hidden`, pruned when ids are gone); "Quitar de Herdr" = `space.close` after `vo-confirm`;
   agent list (blocked > done > working, pinned first, age; right-click pins) that also sets
   ⌘]/⌘[ order.
 - `vo-board`: `vos status --json` for the active project; actions open agent tabs with a VO
@@ -23,7 +25,8 @@ next install (the installer backs them up to `.vo-herdr-backups/` first).
   `worktree` mod) launch Claude, Codex (`--no-daemon`) or Antigravity (`agy`).
 - `vo-usage`: Claude/Codex limits from `~/usage-widget/*.json` (read only) and cost from
   `ccusage`; one toast per window reset at 90 %.
-- `vo-atajos`: the ⌘/ sheet, from `SHORTCUTS` in the shared `kit.js`.
+- `vo-atajos`: the ⌘/ guide, from `GUIDE` and `SHORTCUTS` in the shared `kit.js`.
+- Recent project folders: `shared` key `vo.recentFolders` (newest first, 8 at most).
 - `kit.js` in every VO mod is a copy of the repo's `app/shared/kit.js` (mods cannot import
   across folders). Change it in the repo.
 

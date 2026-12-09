@@ -1,5 +1,68 @@
 # Changelog
 
+## 1.1.0
+
+A workspace you can read at a glance: every part says what it is, actions show where you need
+them, and projects can leave Herdr, not only hide.
+
+### Projects sidebar
+
+1. **Two-line project rows.** Name and live status on top; branch, uncommitted changes (`±N`) and
+   the VO chip underneath. Long names are no longer cut to "…" by a row of icons.
+2. **Actions on hover.** `+` (new agent) and `⋯` (more) appear on the row under the pointer;
+   the archive icon no longer repeats on every row.
+3. **Project menu** (right-click or `⋯`): new agent, new branch, VO board, open in Finder,
+   rename, hide, remove from Herdr. Keyboard: ↑/↓, ↩, Esc.
+4. **Remove a project from Herdr** (menu, ⌥⌘⌫ or the palette). A Spanish confirmation says how
+   many terminals close and which agents are busy, that files on disk are untouched, and offers
+   "Sólo ocultar" instead.
+5. **Terminal and agent menu**: go to it, pin, rename its tab, hide, close. Closing asks only
+   when the agent is working or waiting for you.
+6. **Project status badge**: a red "N te espera" pill, a spinner while agents work, a green dot
+   when one finished — visible even with the project folded.
+7. **Quieter rows**: idle terminals show no "inactivo" label, and shells read "Terminal", not
+   "zsh".
+8. **Filter** (search icon in the header): narrows projects and terminals; Esc clears it.
+9. **Empty states that guide**: no projects shows "Abrir carpeta…" with the three key
+   shortcuts; a project without terminals offers "abrir un agente".
+10. **Section headers** ("PROYECTOS", "AGENTES") share one style, with their count and actions
+    (filter, open folder). "Mostrar todo" restores every hidden row at once.
+
+### Agents list
+
+11. **Summary and what each agent is doing**: the header sums up `● waiting ◌ working ✓ done`
+    (● jumps to the oldest waiting one) and each row shows the agent's live title under its
+    name and project.
+12. **Pin and close on hover**, no hidden right-click needed; the section folds and remembers it.
+
+### Header, tabs and dialogs
+
+13. **Brand header** buttons with icons ("Agente", "Proyecto"); the tooltip names the project
+    the new agent goes to. The logo opens the guide.
+14. **Tabs**: the close button shows on any hovered tab, middle-click closes, and inactive tabs
+    say their state in the tooltip.
+15. **Agent dialog title names the project** ("Nuevo agente en vo-herdr").
+16. **Recent folders** in "Abrir proyecto": one click reopens a project, including one you just
+    removed from Herdr.
+
+### VO board
+
+17. **Progress bar**: "N de M tickets hechos" with each status in its color.
+18. **Tickets grouped by status**, with the done ones folded behind "Mostrar".
+
+### Guide and commands
+
+19. **⌘/ is now the VO guide**: what each part of the window is for (sidebar, agents, tabs,
+    panels), then every shortcut with a search box. A welcome toast points to it once.
+20. **New commands**: ⌘⇧H hides the project, ⌥⌘⌫ removes it from Herdr; both in the palette and
+    the guide.
+
+### Also
+
+- Two new mods: `vo-menu` (context menus) and `vo-confirm` (Spanish confirmations).
+- Hidden rows live in `shared` (`vo.hidden`) so the sidebar, menu and router agree; 1.0's
+  hidden list is migrated on first start.
+
 ## 1.0.0
 
 First release: the VO Herdr setup as an installable repo, plus 20 improvements over the

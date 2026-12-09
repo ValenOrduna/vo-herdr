@@ -1,6 +1,6 @@
 # vo-herdr
 
-The VO workspace for the [Herdr](https://herdr.dev) app: a layout, eight mods, macOS shortcuts and
+The VO workspace for the [Herdr](https://herdr.dev) app: a layout, ten mods, macOS shortcuts and
 a live bridge to the vo-skills workflow (specs, tickets, quality
 gate, autonomous pipeline). One command installs it; one command takes it back out.
 
@@ -10,19 +10,21 @@ cd vo-herdr
 ./install.sh
 ```
 
-Then press **⌘/** in Herdr to see every shortcut.
+Then press **⌘/** in Herdr: the guide explains each part of the window and lists every shortcut.
+Right-click any project or agent for its actions.
 
 ## What you get
 
 | Part | What it does |
 |---|---|
-| **Projects sidebar** (`vo-proyectos`) | Every space is a project: VO board chip (`⚠ blocked ▸ in progress ✓ review ○ todo`), uncommitted changes (`±3`), branch, worktrees nested under their repo, every terminal and agent with live state. Hide rows without closing anything. |
-| **Agents list** | Agents that wait for you, finished or are working, most urgent first, with how long (`te espera · 4 min`). Right-click pins one on top. ⌘] / ⌘[ walk this order. |
-| **VO board** (`vo-board`, ⌘⇧V) | The active project's `.vo/` board: tickets, status, last gate (PASS/FAIL/BLOCKED), metrics. One click: an agent implements a ticket, `vos verify` runs the gate, `vos pipeline` runs implement → verify → review unattended, an agent reviews the diff or proposes `vo init`. Updates the moment `.vo/` changes. |
-| **New agent / project** (⌘N / ⌘O) | Claude, Codex or Antigravity (or a plain terminal), with a first instruction or a VO preset: *¿Qué sigo?*, *Implementar*, *Verificar*, *Revisar*, *Iniciar VO*. |
+| **Projects sidebar** (`vo-proyectos`) | Every space is a two-line project row: name and live status (waiting / working / done) on top; branch, uncommitted changes (`±3`) and VO board chip underneath. Worktrees nest under their repo. Hover shows `+` and `⋯`; right-click opens the project menu (agent, branch, board, Finder, rename, hide, **remove from Herdr**). Filter with the search icon. |
+| **Agents list** | Every live agent, waiting ones first, with what it's doing and for how long. The header sums them up (`● ◌ ✓`) and folds. Hover to pin or close. ⌘] / ⌘[ walk this order. |
+| **Menus and confirmations** (`vo-menu`, `vo-confirm`) | Spanish context menus for projects and terminals. Removing a project says how many terminals close and which agents are busy; files on disk are never touched, and the folder stays in "Recientes". |
+| **VO board** (`vo-board`, ⌘⇧V) | The active project's `.vo/` board: a progress bar, tickets grouped by status (done ones folded), status, last gate (PASS/FAIL/BLOCKED), metrics. One click: an agent implements a ticket, `vos verify` runs the gate, `vos pipeline` runs implement → verify → review unattended, an agent reviews the diff or proposes `vo init`. Updates the moment `.vo/` changes. |
+| **New agent / project** (⌘N / ⌘O) | Recent folders in one click; Claude, Codex or Antigravity (or a plain terminal), with a first instruction or a VO preset: *¿Qué sigo?*, *Implementar*, *Verificar*, *Revisar*, *Iniciar VO*. |
 | **New branch** (⌘⇧B) | A git worktree with an agent in its first tab. Conventional prefixes, VO tickets as branch names, git-correct validation, destination preview. |
 | **Limits** (`vo-usage`, ⌘⇧U) | Claude and Codex 5 h and weekly windows, today's cost per agent, a toast when a window passes 90 %. |
-| **Shortcuts sheet** (`vo-atajos`, ⌘/) | Every shortcut, grouped. Also on the logo. |
+| **Guide** (`vo-atajos`, ⌘/) | What each part of the window is for, then every shortcut with a search box. Also on the logo. |
 | **Dock and title** | The Dock badge counts agents waiting for you; the window title says the project and how many wait. |
 
 ## Shortcuts (macOS)
@@ -33,6 +35,7 @@ Then press **⌘/** in Herdr to see every shortcut.
 | ⌘O | Open a folder as a project |
 | ⌘⇧B | New branch (worktree) with an agent |
 | ⌥⌘N | Ask VO what's next |
+| ⌘⇧H · ⌥⌘⌫ | Hide the project · remove it from Herdr (asks first) |
 | ⌘J | Go to the agent waiting for you |
 | ⌘] / ⌘[ | Next / previous agent |
 | ⌘1…9 | Tab 1…9 |
@@ -77,7 +80,7 @@ the window to the VO layout. `ctrl-alt-shift-escape` always brings back Herdr's 
 ```
 app/
   layouts/vo.json        the window: sidebar, tab bar, panel stack, theme, fonts
-  mods/vo-*/             the eight mods (GPUI JavaScript, hot-reloaded by Herdr)
+  mods/vo-*/             the ten mods (GPUI JavaScript, hot-reloaded by Herdr)
   shared/kit.js          what every mod shares: agents, states, presets, shortcuts, vos access
   keys.json              macOS shortcuts
   programs.json          VO icon for pipeline terminals
