@@ -14,6 +14,8 @@
     "cmd-o": "vo-tabs.project",
     "cmd-shift-b": "vo-tabs.branch",
     "cmd-alt-n": "vo-tabs.next-step",
+    "cmd-shift-h": "vo-tabs.hide-project",
+    "cmd-alt-backspace": "vo-tabs.remove-project",
     "cmd-j": "vo-tabs.attention",
     "cmd-]": "agent.next",
     "cmd-[": "agent.prev",

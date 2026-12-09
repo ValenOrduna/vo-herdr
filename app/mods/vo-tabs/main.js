@@ -5,7 +5,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { Button, h_flex, Scrollbar, ScrollHandle } from "gpui-base";
 import { spaces, panes, agents, checking, run, openOverlay, theme, window, shared, setShared, layout, settings, nextCommand, notify, setBadge, setWindowTitle } from "herdr";
-import { DIALOG, PRESETS, agentByKey, presetTask, placeOf, rank } from "./kit.js";
+import { DIALOG, PRESETS, STATE, agentByKey, presetTask, placeOf, rank, setHidden, confirmRemoveProject } from "./kit.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
 
 
@@ -59,7 +59,16 @@ export default class Tabs extends View {
     this.pressed = null;
     this.scroll = ScrollHandle.new();
     this.swipe = { acc: 0, steps: 0, at: 0, last: 0 };
+    this.hoverTab = null;
     if (checking()) return;
+    // First run after install: one toast that says where everything is explained.
+    if (localStorage.getItem("vo.welcomed") !== "1") {
+      localStorage.setItem("vo.welcomed", "1");
+      cx.timer.after(2500, () => notify({
+        title: "Bienvenido a VO", body: "⌘/ abre la guía: qué es cada parte y todos los atajos.",
+        level: "info", timeout: 12000, action: { name: "vo-tabs.shortcuts" },
+      }));
+    }
     cx.spawn(async (cx) => {
       for (;;) {
         const name = await nextCommand();
@@ -82,7 +91,9 @@ export default class Tabs extends View {
       case "branch": return dialog("vo-branch", "rama");
       case "next-step": return this.nextStep(space);
       case "attention": return this.attention();
-      case "shortcuts": return openOverlay({ mod: "vo-atajos", kind: "dialog", width: 760, height: 640 });
+      case "shortcuts": return openOverlay({ mod: "vo-atajos", kind: "dialog", ...DIALOG.guide });
+      case "hide-project": return space && setHidden("space", space.id, true);
+      case "remove-project": return confirmRemoveProject(space?.id);
       case "panel-vo": return this.togglePanel(space, "vo", cx);
       case "panel-usage": return this.togglePanel(space, "usage", cx);
       case "panel-files": return this.togglePanel(space, "files", cx);
@@ -278,10 +289,18 @@ export default class Tabs extends View {
       const programSheet = c.active && sheetColor;
       const ink = c.active ? sheetInk ?? t.foreground : t.muted;
       const squeeze = c.active && narrowTab;
+      const hovered = this.hoverTab === c.id;
+      const stateText = c.status && c.status !== "idle" ? ` · ${STATE[c.status]?.label ?? c.status}` : "";
       const tab = h_flex().id(`tab-${c.id}`).h(TAB_HEIGHT).px(squeeze ? 4 : 13).gap(squeeze ? 4 : 7).rounded_t(9).items_center().flex_none().text_size(12.5)
         .when(c.active, el => el.bg(sheetColor ?? t.background).font_medium()
           .when(Number.isFinite(tabWidth), tab => tab.max_w(Math.max(0, tabWidth - (compact ? 0 : 18))).tooltip(name)))
         .when(!programSheet, el => el.hover(s => s.bg(t.hover)))
+        .when(!c.active, el => el.tooltip(`${name}${stateText} · clic del medio cierra`))
+        .on_hover((on, cx) => {
+          const next = on ? c.id : this.hoverTab === c.id ? null : this.hoverTab;
+          if (next !== this.hoverTab) { this.hoverTab = next; cx.notify(); }
+        })
+        .on_mouse_up("middle", (_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); })
         .text_color(ink)
         .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = c.id; if (e.click_count === 2) run("tab.rename", { id: c.id }); })
         .on_mouse_up("left", () => {
@@ -296,8 +315,8 @@ export default class Tabs extends View {
         .when(!squeeze && Boolean(c.zoomed), el => el.child(svg("mods/pane/unzoom.svg").size(12).flex_none().text_color(t.accent)))
         .when(!squeeze && c.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
         .when(!squeeze && (c.status === "blocked" || c.status === "done"), el => el.child(div().size(6).rounded(3).bg(t[c.status])))
-        .when(c.active && !squeeze, el => el.child(div().id(`close-${c.id}`).flex_none().text_color(closeInk ?? t.dim).hover(s => s.text_color(ink))
-          .accessibility_label("Close tab").tooltip("Close tab")
+        .when((c.active || hovered) && !squeeze, el => el.child(div().id(`close-${c.id}`).flex_none().text_color(closeInk ?? t.dim).hover(s => s.text_color(ink))
+          .accessibility_label("Cerrar pestaña").tooltip("Cerrar pestaña (⌘W)")
           .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); }).child(svg("mods/pane/close.svg").size(12))));
       return h_flex().id(`tab-slot-${c.id}`).relative().h(TAB_HEIGHT).items_start().flex_none()
         .when(c.active && !compact, el => el.px(9))
@@ -331,7 +350,7 @@ export default class Tabs extends View {
       .when(Boolean(sidebar?.hidden), el => el.child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()
         .child(Button.new("restore-sidebar").size(28).flex_none().flex().items_center().justify_center().rounded(6)
           .text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).focus(s => s.bg(t.selected))
-          .accessibility_label("Show sidebar").tooltip("Show sidebar").on_mouse_down("left", stop)
+          .accessibility_label("Mostrar barra lateral").tooltip("Mostrar barra lateral (⌘B)").on_mouse_down("left", stop)
           .on_click(toggleSidebar).child(svg("mods/workspace-chrome/sidebar.svg").size(15)))))
       .child(div().relative().flex_initial().min_w(0).h_full()
         .child(h_flex().id("tab-scroll").h_full().items_end().overflow_x_scroll().track_scroll(this.scroll)
@@ -339,7 +358,7 @@ export default class Tabs extends View {
           .children(shown.map(item)))
         .when(shown.length > 0, el => el.child(Scrollbar.horizontal("tab-scroll").viewport_from_layout().absolute().top(6).left(0).right(0).h(9))))
       .child(div().h(TAB_HEIGHT).self_end().flex_none().flex().items_center()
-        .child(button("tab-new", svg("mods/workspace-chrome/plus.svg").size(15), "Nuevo agente (⌘N) · clic derecho: otros programas", (_e, cx) => this.command("agent", cx))
+        .child(button("tab-new", svg("mods/workspace-chrome/plus.svg").size(15), "Nuevo agente en este proyecto (⌘N) · clic derecho: otros programas", (_e, cx) => this.command("agent", cx))
           .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }); })))
       .child(div().flex_1())
       .child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()
