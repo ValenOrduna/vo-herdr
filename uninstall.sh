@@ -21,8 +21,10 @@ if [ -x "$HERDR_APP" ] && "$HERDR_APP" status >/dev/null 2>&1; then
   "$HERDR_APP" "do" layout.switch --name main >/dev/null && echo "✓ back to the main layout"
 fi
 
+# Files that existed before come back; files the install created go away.
 for f in keys.json programs.json settings.json AGENTS.local.md layouts/vo.json; do
-  if [ -e "$BACKUP/$f" ]; then cp "$BACKUP/$f" "$APP_HOME/$f"; echo "✓ restored $f"; fi
+  if [ -e "$BACKUP/$f" ]; then cp "$BACKUP/$f" "$APP_HOME/$f"; echo "✓ restored $f"
+  elif [ -e "$APP_HOME/$f" ]; then rm -f "$APP_HOME/$f"; echo "✓ removed $f"; fi
 done
 if [ -e "$BACKUP/tui-config.toml" ]; then cp "$BACKUP/tui-config.toml" "$HOME/.config/herdr/config.toml"; echo "✓ restored herdr config.toml"; fi
 
@@ -33,6 +35,4 @@ for mod in "$APP_HOME"/mods/vo-*; do
   rm -rf "$mod"
   if [ -d "$BACKUP/mods/$name" ]; then cp -R "$BACKUP/mods/$name" "$APP_HOME/mods/$name"; echo "✓ restored mods/$name"; else echo "✓ removed mods/$name"; fi
 done
-# The layout file did not exist before the first install: remove it.
-if [ ! -e "$BACKUP/layouts/vo.json" ]; then rm -f "$APP_HOME/layouts/vo.json"; echo "✓ removed layouts/vo.json"; fi
 echo "Done. Backups are kept in ${ROOT/#$HOME/~}."
