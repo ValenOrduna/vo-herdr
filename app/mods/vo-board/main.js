@@ -18,6 +18,7 @@ export default class VoBoard extends View {
     this.board = undefined; // undefined: loading; null: no .vo/
     this.error = "";
     this.loading = false;
+    this.showDone = false;
     this.scroll = ScrollHandle.new();
     if (checking()) return;
     cx.timer.every(POLL_MS, (cx) => { if (window()?.visible !== false && this.root) this.refresh(cx); });
@@ -151,8 +152,30 @@ export default class VoBoard extends View {
         .when(r.status !== "done" && r.status !== "ready-for-review", (el) => el
           .child(small(`vb-pipe-${r.id}`, "Pipeline", "vos pipeline: implement → verify → review sin supervisión", () => this.launchVos(["pipeline", r.id], `pipeline · ${r.id}`)))));
 
+    // Progress: done tickets out of all, the rest drawn in their status color.
+    const total = rows.length;
+    const doneCount = rows.filter((r) => r.status === "done").length;
+    const pct = total ? Math.round((doneCount / total) * 100) : 0;
+    const bar = h_flex().h(6).w_full().rounded(3).overflow_hidden().bg(t.border)
+      .children(["done", "ready-for-review", "in-progress", "blocked"].filter((k) => c[k]).map((k) =>
+        div().h(6).bg(tone[k]).w(`${(c[k] / Math.max(1, total)) * 100}%`)));
+    const groups = ORDER.map((status) => ({ status, items: rows.filter((r) => r.status === status) })).filter((g) => g.items.length);
+    const groupHead = (g) => h_flex().id(`vb-g-${g.status}`).h(26).flex_none().px(10).mt(4).gap(6).items_center()
+      .text_size(10.5).font_semibold().text_color(t.dim)
+      .when(g.status === "done", (el) => el.cursor_pointer().rounded(6).hover((s) => s.bg(t.hover))
+        .on_click((_e, cx) => { this.showDone = !this.showDone; cx.notify(); }))
+      .child(div().size(7).rounded(4).bg(tone[g.status]))
+      .child(div().child(`${LABEL[g.status].toUpperCase()} · ${g.items.length}`))
+      .when(g.status === "done", (el) => el.child(div().flex_1()).child(div().text_color(t.accent).child(this.showDone ? "Ocultar" : "Mostrar")));
+    const listed = groups.flatMap((g) => [groupHead(g), ...(g.status === "done" && !this.showDone ? [] : g.items.map(ticket))]);
+
     return shell
-      .child(h_flex().px(14).pt(10).gap(10).flex_wrap().children(ORDER.filter((k) => c[k]).map(countChip)))
+      .when(total > 0, (el) => el.child(v_flex().px(14).pt(10).gap(5)
+        .child(h_flex().text_size(11).text_color(t.muted)
+          .child(div().flex_1().child(`${doneCount} de ${total} tickets hechos`))
+          .child(div().font_semibold().text_color(t.foreground).child(`${pct}%`)))
+        .child(bar)))
+      .child(h_flex().px(14).pt(8).gap(10).flex_wrap().children(ORDER.filter((k) => c[k]).map(countChip)))
       .when(Boolean(this.error), (el) => el.child(note(this.error, t.blocked)))
       .child(h_flex().px(14).pt(10).gap(6)
         .child(small("vb-next", next ? `Siguiente: ${next}` : "¿Qué sigo?", next ? `${this.agent().name} implementa ${next}` : "El agente lee .vo/ y propone el paso",
@@ -160,7 +183,7 @@ export default class VoBoard extends View {
         .child(small("vb-review", "Revisar diff", "vo-review sobre el diff actual", () => this.launchAgent("review"))))
       .child(v_flex().flex_1().min_h(0).mt(8).px(4).pb(8).gap(2).overflow_y_scrollbar().track_scroll(this.scroll)
         .when(!rows.length, (el) => el.child(note("Sin tickets todavía. Pedile a un agente vo-spec y vo-tickets.")))
-        .children(rows.map(ticket)))
+        .children(listed))
       .child(div().flex_none().px(14).py(7).border_t_1().border_color(t.border).text_size(10.5).text_color(t.dim)
         .child(`Gate PASS ${m.gatePass ?? 0}/${m.runsWithEvidence ?? 0} · ${m.firstAttemptPass ?? 0} al primer intento${m.runsWithoutRetro?.length ? ` · ${m.runsWithoutRetro.length} sin retro` : ""}`));
   }
