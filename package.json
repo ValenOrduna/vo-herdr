@@ -1,0 +1,11 @@
+{
+  "name": "vo-herdr",
+  "private": true,
+  "type": "module",
+  "description": "VO workspace for the Herdr app: layout, mods, macOS shortcuts and vo-skills integration",
+  "scripts": {
+    "check": "node scripts/check.mjs",
+    "check:herdr": "node scripts/check.mjs --herdr"
+  },
+  "engines": { "node": ">=18" }
+}

@@ -1,0 +1,115 @@
+#!/usr/bin/env node
+// Static checks for vo-herdr, runnable anywhere with Node 18+ (no Herdr needed):
+//   - every JSON file parses
+//   - every VO mod has mod.json and main.js, parses as an ES module, and its relative imports exist
+//   - every `vo-tabs.<command>` in keys.json and the palette is handled by vo-tabs
+//   - every shortcut in the ⌘/ sheet (kit.js SHORTCUTS) is bound in keys.json, and every
+//     VO binding in keys.json is listed in the sheet
+//   - the layout only uses VO mods that exist here
+// With --herdr it also runs `herdr-app check` on each mod, staged with kit.js as install.sh does.
+import { readFileSync, readdirSync, existsSync, mkdtempSync, cpSync, rmSync } from "node:fs";
+import { join, dirname, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const APP = join(ROOT, "app");
+const MODS = join(APP, "mods");
+const KIT = join(APP, "shared", "kit.js");
+const failures = [];
+const fail = (msg) => failures.push(msg);
+const ok = (msg) => console.log(`  ✓ ${msg}`);
+
+function walk(dir, out = []) {
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    if (e.name === "node_modules" || e.name.startsWith(".")) continue;
+    const p = join(dir, e.name);
+    if (e.isDirectory()) walk(p, out); else out.push(p);
+  }
+  return out;
+}
+const json = (p) => { try { return JSON.parse(readFileSync(p, "utf8")); } catch (e) { fail(`${p}: invalid JSON (${e.message})`); return null; } };
+
+console.log("JSON");
+const files = walk(ROOT);
+for (const p of files.filter((f) => f.endsWith(".json"))) json(p);
+ok(`${files.filter((f) => f.endsWith(".json")).length} files parse`);
+
+console.log("Mods");
+const mods = readdirSync(MODS).filter((m) => m.startsWith("vo-"));
+for (const m of mods) {
+  const dir = join(MODS, m);
+  for (const need of ["mod.json", "main.js"]) if (!existsSync(join(dir, need))) fail(`${m}: missing ${need}`);
+  for (const js of readdirSync(dir).filter((f) => f.endsWith(".js"))) {
+    const file = join(dir, js);
+    const r = spawnSync(process.execPath, ["--check", file], { encoding: "utf8" });
+    if (r.status !== 0) fail(`${m}/${js}: ${r.stderr.trim().split("\n").slice(0, 4).join(" ")}`);
+    for (const [, spec] of readFileSync(file, "utf8").matchAll(/from\s+"(\.[^"]+)"/g)) {
+      const target = spec === "./kit.js" ? KIT : join(dir, spec);
+      if (!existsSync(target)) fail(`${m}/${js}: import ${spec} not found`);
+    }
+  }
+}
+ok(`${mods.length} VO mods`);
+
+console.log("Commands and shortcuts");
+const router = readFileSync(join(MODS, "vo-tabs", "main.js"), "utf8");
+const handled = new Set([...router.matchAll(/case "([a-z-]+)":/g)].map((m) => m[1]));
+const keys = json(join(APP, "keys.json")) ?? {};
+const bound = { ...keys.global, ...keys.terminal };
+const routed = (action) => typeof action === "string" && action.startsWith("vo-tabs.") ? action.slice(8) : null;
+for (const [key, action] of Object.entries(bound)) {
+  const cmd = routed(action);
+  if (cmd && !handled.has(cmd)) fail(`keys.json ${key}: vo-tabs does not handle "${cmd}"`);
+}
+for (const entry of json(join(MODS, "vo-tabs", "mod.json"))?.palette ?? []) {
+  const cmd = routed(entry.command);
+  if (cmd && !handled.has(cmd)) fail(`palette "${entry.title}": vo-tabs does not handle "${cmd}"`);
+}
+const kit = readFileSync(KIT, "utf8");
+const sheet = kit.slice(kit.indexOf("export const SHORTCUTS"), kit.indexOf("];", kit.indexOf("export const SHORTCUTS")));
+const listed = new Set([...sheet.matchAll(/\["([^"]+)", "/g)].map((m) => m[1]));
+for (const key of listed) if (!(key in bound)) fail(`shortcut sheet lists ${key}, keys.json does not bind it`);
+for (const [key, action] of Object.entries(keys.global ?? {})) {
+  if (routed(action) && !listed.has(key)) fail(`keys.json binds ${key} → ${action}, the shortcut sheet does not list it`);
+}
+ok(`${listed.size} listed shortcuts, ${handled.size} router commands`);
+
+console.log("Layout");
+const layout = json(join(APP, "layouts", "vo.json"));
+const used = new Set();
+(function visit(n) {
+  if (!n) return;
+  if (n.content?.mod) used.add(n.content.mod);
+  if (n.content?.pane?.header?.content?.mod) used.add(n.content.pane.header.content.mod);
+  (n.children ?? []).forEach(visit);
+})(layout);
+for (const m of used) if (m.startsWith("vo-") && !mods.includes(m)) fail(`layout uses ${m}, which is not in app/mods`);
+ok(`layout uses ${[...used].join(", ")}`);
+
+if (process.argv.includes("--herdr")) {
+  console.log("herdr-app check");
+  const bin = spawnSync("sh", ["-c", "command -v herdr-app || ls ~/.local/bin/herdr-app"], { encoding: "utf8" }).stdout.trim().split("\n")[0];
+  if (!bin) fail("herdr-app not found (install Herdr or drop --herdr)");
+  else {
+    const stage = mkdtempSync(join(tmpdir(), "vo-herdr-check-"));
+    try {
+      for (const m of mods) {
+        const dir = join(stage, m);
+        cpSync(join(MODS, m), dir, { recursive: true });
+        cpSync(KIT, join(dir, "kit.js"));
+        const r = spawnSync(bin, ["check", dir], { encoding: "utf8" });
+        if (r.status !== 0) fail(`herdr-app check ${m}: ${(r.stdout + r.stderr).trim()}`);
+        else ok(m);
+      }
+    } finally { rmSync(stage, { recursive: true, force: true }); }
+  }
+}
+
+if (failures.length) {
+  console.error(`\n✗ ${failures.length} problem(s):`);
+  for (const f of failures) console.error(`  - ${f}`);
+  process.exit(1);
+}
+console.log("\nAll checks passed.");
