@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "title": "New VO branch",
+  "overlay": { "width": 460, "height": 330 },
+  "palette": [
+    { "title": "New VO branch", "command": "mod.open", "args": { "name": "vo-branch" }, "words": "worktree branch claude codex antigravity agy gemini vo", "group": "VO" }
+  ]
+}
