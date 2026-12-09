@@ -1,0 +1,167 @@
+// VO board ("Tablero"): the active project's vo-skills board, read with `vos status --json`.
+// Tickets with status and last gate result, the next ready ticket, and one-click workflow:
+// an agent implements, `vos verify` runs the gate, `vos pipeline` runs it unattended.
+// Without .vo/ it offers to have an agent propose `vo init` (it never runs it by itself).
+import { View, div, svg } from "gpui-kit";
+import { h_flex, v_flex, ScrollHandle } from "gpui-base";
+import { spaces, panes, run, theme, shared, setShared, window, checking, watchFolder } from "herdr";
+import { AGENTS, PRESETS, agentByKey, presetTask, baseName, gitRoot, board, placeOf } from "./kit.js";
+
+const POLL_MS = 30000;
+const ORDER = ["blocked", "in-progress", "todo", "ready-for-review", "done"];
+const LABEL = { "todo": "por hacer", "in-progress": "en curso", "blocked": "bloqueado", "ready-for-review": "para revisar", "done": "hecho" };
+
+export default class VoBoard extends View {
+  init(_props, cx) {
+    this.place = "";    // folder the board was asked for
+    this.root = null;   // its git root
+    this.board = undefined; // undefined: loading; null: no .vo/
+    this.error = "";
+    this.loading = false;
+    this.scroll = ScrollHandle.new();
+    if (checking()) return;
+    cx.timer.every(POLL_MS, (cx) => { if (window()?.visible !== false && this.root) this.refresh(cx); });
+  }
+
+  close() { this.watch?.cancel(); }
+
+  agent() { return agentByKey(shared("vo.agent") ?? "claude"); }
+
+  // Re-read when the shown project changes.
+  follow(cx) {
+    const space = spaces().find((s) => s.active);
+    const place = space ? placeOf(space, panes()) : "";
+    if (place === this.place || checking()) return;
+    this.place = place;
+    this.board = undefined;
+    cx.spawn(async (cx) => {
+      const root = (await gitRoot(place)) ?? (place || null);
+      if (place !== this.place) return;
+      if (root !== this.root) { this.root = root; this.watchVo(root, cx); }
+      this.refresh(cx);
+    });
+  }
+
+  // Refresh as soon as anything under .vo/ changes (a ticket moves, a gate writes evidence).
+  watchVo(root, cx) {
+    this.watch?.cancel();
+    this.watch = null;
+    if (!root) return;
+    cx.spawn(async (cx) => {
+      for (;;) {
+        let changed;
+        try { this.watch = watchFolder(`${root}/.vo`); changed = await this.watch; } catch { return; }
+        if (root !== this.root || !changed.length) return;
+        this.refresh(cx);
+      }
+    });
+  }
+
+  refresh(cx) {
+    if (this.loading || !this.root) return;
+    const root = this.root;
+    this.loading = true;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      let found, error = "";
+      try { found = await board(root); } catch (e) { found = this.board ?? null; error = String(e?.message ?? e).slice(0, 120); }
+      this.loading = false;
+      if (root !== this.root) { cx.notify(); return; }
+      this.board = found;
+      this.error = error;
+      cx.notify();
+    });
+  }
+
+  space() { return spaces().find((s) => s.active); }
+
+  launchAgent(presetKey, ticket) {
+    const preset = PRESETS.find((p) => p.key === presetKey);
+    const a = this.agent();
+    run("tab.new", { space: this.space()?.id, folder: this.root ?? undefined, argv: a.argv, task: presetTask(preset, ticket) });
+  }
+
+  launchVos(args, name) {
+    run("tab.new", { space: this.space()?.id, folder: this.root ?? undefined, name, argv: ["vos", ...args] });
+  }
+
+  render(cx) {
+    this.follow(cx);
+    const t = theme();
+    const tone = { "todo": t.dim, "in-progress": t.working, "blocked": t.blocked, "ready-for-review": t.done, "done": t.idle ?? t.muted };
+    const gateColor = (g) => (g === "PASS" ? t.done : g === "FAIL" ? t.blocked : g ? t.working : t.dim);
+    const small = (id, text, tip, action, primary = false) => h_flex().id(id).h(24).px(8).flex_none().items_center().rounded(6)
+      .border_1().border_color(primary ? t.accent : t.input).bg(primary ? t.accent : t.raised)
+      .text_color(primary ? t.accent_foreground : t.foreground).text_size(11.5).font_medium().cursor_pointer()
+      .hover((s) => s.opacity(0.85)).tooltip(tip).on_click(action).child(text);
+    const picker = h_flex().gap(4).flex_none().children(AGENTS.map((a) => {
+      const on = this.agent().key === a.key;
+      return div().id(`vb-agent-${a.key}`).size(14).rounded(7).flex_none().cursor_pointer()
+        .bg(a.color).opacity(on ? 1 : 0.35).border_2().border_color(on ? t.foreground : t.chrome)
+        .tooltip(`Usar ${a.name} para las acciones`).on_click(() => setShared("vo.agent", a.key));
+    }));
+    const head = h_flex().h(34).flex_none().px(14).gap(8).items_center().border_b_1().border_color(t.border)
+      .child(svg("mods/vo-brand/vo.svg").size(14).text_color(t.accent))
+      .child(div().flex_1().min_w(0).truncate().text_size(12.5).font_semibold().child(this.root ? baseName(this.root) : "Tablero VO"))
+      .child(picker)
+      .child(div().id("vb-refresh").h(22).px(6).flex().items_center().rounded(5).text_size(11).cursor_pointer()
+        .text_color(this.loading ? t.accent : t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))
+        .tooltip("Actualizar").on_click((_e, cx) => this.refresh(cx)).child(this.loading ? "…" : "↻"));
+    const shell = v_flex().id("vo-board").size_full().min_h(0).bg(t.background).text_color(t.foreground).child(head);
+    const note = (text, color = t.dim) => div().px(14).pt(12).text_size(12).text_color(color).child(text);
+
+    if (!this.place) return shell.child(note("Abrí un proyecto para ver su tablero."));
+    if (this.board === undefined) return shell.child(note("Leyendo .vo/…"));
+    if (this.board === null) {
+      return shell
+        .child(note(this.error || "Este proyecto todavía no usa VO (no tiene .vo/)."))
+        .child(div().px(14).pt(6).text_size(11.5).text_color(t.dim)
+          .child("vo init crea .vo/ (specs, tickets, evidencia), AGENTS.md y FEATURES.md."))
+        .child(h_flex().px(14).pt(12).child(small("vb-init", "Proponer vo init", "Un agente explica qué crea y espera tu sí", () => this.launchAgent("init"), true)));
+    }
+
+    const b = this.board;
+    const c = b.counts ?? {};
+    const rows = [...(b.rows ?? [])].sort((x, y) => ORDER.indexOf(x.status) - ORDER.indexOf(y.status));
+    const readyFirst = b.ready?.[0];
+    const next = typeof readyFirst === "string" ? readyFirst : readyFirst?.id;
+    const m = b.metrics ?? {};
+    const countChip = (key) => h_flex().gap(4).items_center().text_size(11)
+      .child(div().size(7).rounded(4).bg(tone[key]))
+      .child(div().text_color(t.muted).child(`${c[key] ?? 0} ${LABEL[key]}`));
+    const ticket = (r) => v_flex().id(`vb-t-${r.id}`).flex_none().px(10).py(7).gap(4).rounded(8)
+      .hover((s) => s.bg(t.hover))
+      .child(h_flex().gap(7).items_center()
+        .child(div().size(8).flex_none().rounded(4).bg(tone[r.status] ?? t.dim))
+        .child(div().flex_none().text_size(11.5).font_semibold().text_color(t.muted).child(r.id))
+        .child(div().flex_1())
+        .when(Boolean(r.gate), (el) => el.child(div().flex_none().px(5).rounded(4).border_1().border_color(gateColor(r.gate))
+          .text_size(10).font_semibold().text_color(gateColor(r.gate)).tooltip(`Último gate: ${r.gate} · ${r.attempts ?? 0} intentos`).child(r.gate))))
+      .child(div().text_size(12).text_color(t.foreground).child(r.title ?? ""))
+      .child(h_flex().gap(6).items_center().text_size(10.5).text_color(t.dim)
+        .child(div().flex_1().min_w(0).truncate().child(
+          r.stop ? `detenido: ${r.stop}` : r.waitingOn?.length ? `espera a ${r.waitingOn.join(", ")}` : LABEL[r.status] ?? r.status))
+        // To build: implement or run it unattended. For review: a review, and the gate again.
+        .when(r.status === "ready-for-review", (el) => el
+          .child(small(`vb-rev-${r.id}`, "Revisar", `${this.agent().name} con vo-review`, () => this.launchAgent("review", r.id))))
+        .when(r.status !== "done" && r.status !== "ready-for-review", (el) => el
+          .child(small(`vb-impl-${r.id}`, "Implementar", `${this.agent().name} con vo-implement`, () => this.launchAgent("implement", r.id))))
+        .when(r.status !== "done", (el) => el
+          .child(small(`vb-verify-${r.id}`, "Verificar", "vos verify: corre el gate y guarda evidencia", () => this.launchVos(["verify", r.id], `verify · ${r.id}`))))
+        .when(r.status !== "done" && r.status !== "ready-for-review", (el) => el
+          .child(small(`vb-pipe-${r.id}`, "Pipeline", "vos pipeline: implement → verify → review sin supervisión", () => this.launchVos(["pipeline", r.id], `pipeline · ${r.id}`)))));
+
+    return shell
+      .child(h_flex().px(14).pt(10).gap(10).flex_wrap().children(ORDER.filter((k) => c[k]).map(countChip)))
+      .when(Boolean(this.error), (el) => el.child(note(this.error, t.blocked)))
+      .child(h_flex().px(14).pt(10).gap(6)
+        .child(small("vb-next", next ? `Siguiente: ${next}` : "¿Qué sigo?", next ? `${this.agent().name} implementa ${next}` : "El agente lee .vo/ y propone el paso",
+          () => (next ? this.launchAgent("implement", next) : this.launchAgent("next")), true))
+        .child(small("vb-review", "Revisar diff", "vo-review sobre el diff actual", () => this.launchAgent("review"))))
+      .child(v_flex().flex_1().min_h(0).mt(8).px(4).pb(8).gap(2).overflow_y_scrollbar().track_scroll(this.scroll)
+        .when(!rows.length, (el) => el.child(note("Sin tickets todavía. Pedile a un agente vo-spec y vo-tickets.")))
+        .children(rows.map(ticket)))
+      .child(div().flex_none().px(14).py(7).border_t_1().border_color(t.border).text_size(10.5).text_color(t.dim)
+        .child(`Gate PASS ${m.gatePass ?? 0}/${m.runsWithEvidence ?? 0} · ${m.firstAttemptPass ?? 0} al primer intento${m.runsWithoutRetro?.length ? ` · ${m.runsWithoutRetro.length} sin retro` : ""}`));
+  }
+}

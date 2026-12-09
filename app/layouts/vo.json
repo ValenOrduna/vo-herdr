@@ -339,6 +339,13 @@
                       "type": "stack",
                       "children": [
                         {
+                          "id": "vo",
+                          "type": "block",
+                          "content": {
+                            "mod": "vo-board"
+                          }
+                        },
+                        {
                           "id": "usage",
                           "type": "block",
                           "content": {
@@ -366,7 +373,7 @@
                           }
                         }
                       ],
-                      "active": "files"
+                      "active": "vo"
                     }
                   ],
                   "size": {
