@@ -1,7 +1,11 @@
-// VO copy of Herdr's sheet-tabs (0.1.20): the Limits panel sits before Files.
+// VO copy of Herdr's sheet-tabs (0.1.20): the VO board and Limits panels sit before Files.
+// It is always on screen, so it is also VO's command router: keys.json binds `vo-tabs.<command>`
+// (⌘N, ⌘O, ⌘J, ⌘⇧V…) and the palette lists the same commands. It keeps the Dock badge
+// (agents waiting for you) and the window title (project · waiting) in step.
 import { View, div, svg, image } from "gpui-kit";
 import { Button, h_flex, Scrollbar, ScrollHandle } from "gpui-base";
-import { spaces, panes, checking, run, openOverlay, theme, window, shared, setShared, layout, settings } from "herdr";
+import { spaces, panes, agents, checking, run, openOverlay, theme, window, shared, setShared, layout, settings, nextCommand, notify, setBadge, setWindowTitle } from "herdr";
+import { DIALOG, PRESETS, agentByKey, presetTask, placeOf, rank } from "./kit.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
 
 
@@ -51,10 +55,73 @@ function savedPanels() {
 }
 
 export default class Tabs extends View {
-  init() {
+  init(_props, cx) {
     this.pressed = null;
     this.scroll = ScrollHandle.new();
     this.swipe = { acc: 0, steps: 0, at: 0, last: 0 };
+    if (checking()) return;
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const name = await nextCommand();
+        this.command(name, cx);
+        cx.notify();
+      }
+    });
+  }
+
+  // `vo-tabs.<name>` from keys.json and the palette.
+  command(name, cx) {
+    const space = spaces().find((s) => s.active);
+    const dialog = (mod, mode, extra = {}) => openOverlay({
+      mod, kind: "dialog", ...DIALOG[mode],
+      props: { mode, space: space?.id, folder: space ? placeOf(space, panes()) : undefined, ...extra },
+    });
+    switch (name) {
+      case "agent": return dialog("vo-proyecto", "agente");
+      case "project": return dialog("vo-proyecto", "proyecto");
+      case "branch": return dialog("vo-branch", "rama");
+      case "next-step": return this.nextStep(space);
+      case "attention": return this.attention();
+      case "shortcuts": return openOverlay({ mod: "vo-atajos", kind: "dialog", width: 760, height: 640 });
+      case "panel-vo": return this.togglePanel(space, "vo", cx);
+      case "panel-usage": return this.togglePanel(space, "usage", cx);
+      case "panel-files": return this.togglePanel(space, "files", cx);
+      case "panel-changes": return this.togglePanel(space, "changes", cx);
+      default: notify({ title: `Comando VO desconocido: ${name}`, level: "warning", timeout: 4000 });
+    }
+  }
+
+  // Ask the preferred agent, in a new tab of this project, what the next VO step is.
+  nextStep(space) {
+    const agent = agentByKey(shared("vo.agent") ?? "claude");
+    const preset = PRESETS.find((p) => p.key === "next");
+    run("tab.new", { space: space?.id, argv: agent.argv, task: presetTask(preset) });
+  }
+
+  // Jump to the agent that has waited longest for you, else the one that finished.
+  attention() {
+    const list = agents().filter((a) => a.status === "blocked" || a.status === "done")
+      .sort((a, b) => rank(a.status) - rank(b.status) || (a.since ?? 0) - (b.since ?? 0));
+    if (list.length) run("agent.focus", { terminal: list[0].address });
+    else notify({ title: "Ningún agente te espera", level: "info", timeout: 2500 });
+  }
+
+  togglePanel(space, id, cx) {
+    const root = layout();
+    const panel = findNode(root, "panel"), body = findNode(root, "panel-body");
+    if (!findNode(root, id)) return;
+    const on = panel && !panel.hidden && body?.active === id;
+    this.choosePanel(space, on ? null : id, cx);
+  }
+
+  // Dock badge: agents waiting for you. Title: project · waiting. Only on change.
+  syncChrome(space) {
+    if (checking()) return;
+    const waiting = agents().filter((a) => a.status === "blocked").length;
+    const badge = waiting ? String(waiting) : null;
+    if (badge !== this.badge) { this.badge = badge; setBadge(badge); }
+    const title = space ? `${space.name}${waiting ? ` · ${waiting} te espera${waiting > 1 ? "n" : ""}` : ""} — VO` : null;
+    if (title !== this.title) { this.title = title; setWindowTitle(title); }
   }
 
   savePanel(space, value) {
@@ -153,6 +220,7 @@ export default class Tabs extends View {
   render(cx) {
     const t = theme();
     const space = spaces().find(p => p.active);
+    this.syncChrome(space);
     const shown = space?.tabs ?? [];
     const active = shown.findIndex(tab => tab.active);
     const selected = shown[active]?.id;
@@ -174,7 +242,7 @@ export default class Tabs extends View {
       if (active >= 0) this.scroll.scroll_to_item(active);
     }
     const allowed = shared("workspace.panels") ?? ["files", "changes"];
-    const enabled = [...(findNode(root, "usage") ? ["usage"] : []), ...["files", "changes"].filter((key) => allowed.includes(key))];
+    const enabled = [...["vo", "usage"].filter((key) => findNode(root, key)), ...["files", "changes"].filter((key) => allowed.includes(key))];
     const windows = w?.platform === "windows";
     const rowWidth = (this.rowWidth ?? Infinity) / settings().zoom;
     const captions = w?.buttons ? 3 * (windows ? 28 : 22) + 2 * 8 + 16 : 0;
@@ -185,7 +253,7 @@ export default class Tabs extends View {
     const captionWidth = w?.buttons && compact ? 3 * 20 + 2 * 4 : captions;
     const tabRoom = rowWidth - left - right - restore - captionWidth - 28;
     // Keep room for the active tab before giving any of it to the panels.
-    const panelWidths = (enabled.includes("usage") ? 78 : 0) + (enabled.includes("files") ? 64 : 0) + (enabled.includes("changes") ? 86 : 0);
+    const panelWidths = (enabled.includes("vo") ? 60 : 0) + (enabled.includes("usage") ? 78 : 0) + (enabled.includes("files") ? 64 : 0) + (enabled.includes("changes") ? 86 : 0);
     const iconWidths = enabled.length * 32;
     const panelLabels = tabRoom >= 110 + panelWidths;
     const panelIcons = panelLabels || tabRoom >= 110 + iconWidths;
@@ -241,10 +309,10 @@ export default class Tabs extends View {
     };
     const panel = findNode(root, "panel"), body = findNode(root, "panel-body");
     this.syncPanel(space, panel, body, enabled, cx);
-    const panelButton = (id, label, icon) => {
+    const panelButton = (id, label, icon, keys) => {
       const on = panel && !panel.hidden && body?.active === id;
       return h_flex().id(`panel-${id}`).h(28).px(9).gap(6).flex_none().items_center().rounded(7)
-        .accessibility_label(label).when(!panelLabels, el => el.tooltip(label))
+        .accessibility_label(label).tooltip(`${label} (${keys})`)
         .text_size(12.5).when(on, el => el.bg(t.selected)).text_color(on ? t.foreground : t.muted)
         .hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
         .on_click((_e, cx) => this.choosePanel(space, on ? null : id, cx)).child(svg(icon).size(14)).when(panelLabels, el => el.child(label));
@@ -271,12 +339,14 @@ export default class Tabs extends View {
           .children(shown.map(item)))
         .when(shown.length > 0, el => el.child(Scrollbar.horizontal("tab-scroll").viewport_from_layout().absolute().top(6).left(0).right(0).h(9))))
       .child(div().h(TAB_HEIGHT).self_end().flex_none().flex().items_center()
-        .child(button("tab-new", svg("mods/workspace-chrome/plus.svg").size(15), "New tab", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }))))
+        .child(button("tab-new", svg("mods/workspace-chrome/plus.svg").size(15), "Nuevo agente (⌘N) · clic derecho: otros programas", (_e, cx) => this.command("agent", cx))
+          .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }); })))
       .child(div().flex_1())
       .child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()
-        .when(panelIcons && enabled.includes("usage"), el => el.child(panelButton("usage", "Límites", "mods/vo-tabs/usage.svg")))
-        .when(panelIcons && enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
-        .when(panelIcons && enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
+        .when(panelIcons && enabled.includes("vo"), el => el.child(panelButton("vo", "VO", "mods/vo-brand/vo.svg", "⌘⇧V")))
+        .when(panelIcons && enabled.includes("usage"), el => el.child(panelButton("usage", "Límites", "mods/vo-tabs/usage.svg", "⌘⇧U")))
+        .when(panelIcons && enabled.includes("files"), el => el.child(panelButton("files", "Archivos", "mods/files/file.svg", "⌘⇧E")))
+        .when(panelIcons && enabled.includes("changes"), el => el.child(panelButton("changes", "Cambios", "mods/changes/changes.svg", "⌘⇧G")))
         .when(w?.buttons, el => el.child(h_flex().ml(compact ? 0 : 16).gap(compact ? 4 : 8).flex_none()
           .child(button("minimize", windowIcon("min"), "Minimize", () => run("window.minimize"), !windows, captionSize))
           .child(button("maximize", windowIcon(w.maximized ? "restore" : "max"), w.maximized ? "Restore" : "Maximize", () => run("window.maximize"), !windows, captionSize))

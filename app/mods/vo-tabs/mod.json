@@ -1,1 +1,14 @@
-{"place":"none","title":"VO tab bar"}
+{
+  "place": "none",
+  "title": "VO tab bar",
+  "palette": [
+    { "title": "VO: Nuevo agente", "command": "vo-tabs.agent", "group": "VO", "words": "agent claude codex antigravity agy tab nuevo" },
+    { "title": "VO: Abrir proyecto", "command": "vo-tabs.project", "group": "VO", "words": "project folder carpeta space proyecto open" },
+    { "title": "VO: Nueva rama (worktree)", "command": "vo-tabs.branch", "group": "VO", "words": "branch worktree rama git" },
+    { "title": "VO: ¿Qué sigo?", "command": "vo-tabs.next-step", "group": "VO", "words": "next step siguiente paso vo router" },
+    { "title": "VO: Ir al agente que te espera", "command": "vo-tabs.attention", "group": "VO", "words": "blocked waiting espera attention agent" },
+    { "title": "VO: Tablero", "command": "vo-tabs.panel-vo", "group": "VO", "words": "board tickets tablero specs gate" },
+    { "title": "VO: Límites de uso", "command": "vo-tabs.panel-usage", "group": "VO", "words": "usage limits límites cost costo claude codex" },
+    { "title": "VO: Atajos de teclado", "command": "vo-tabs.shortcuts", "group": "VO", "words": "shortcuts keys atajos teclado help" }
+  ]
+}
