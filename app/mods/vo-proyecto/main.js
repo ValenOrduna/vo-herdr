@@ -4,11 +4,13 @@
 // Both can hand the agent its first message: free text or a VO workflow preset.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { props, closeOverlay, openOverlay, theme, spaces, panes, run, pickFolder, checking } from "herdr";
+import { props, closeOverlay, openOverlay, theme, spaces, panes, run, pickFolder, checking, shared, setShared } from "herdr";
 import { AGENTS, SHELL, PRESETS, presetTask, baseName, tilde, gitRoot, board, placeOf } from "./kit.js";
 
 const CHOICES = [...AGENTS, SHELL];
 const LAST = "vo.lastAgent";
+const RECENT = "vo.recentFolders";
+const RECENT_MAX = 8;
 
 export default class VoProyecto extends View {
   init(_props, cx) {
@@ -102,11 +104,22 @@ export default class VoProyecto extends View {
       if (!this.folder) { this.error = "Elegí una carpeta primero."; return; }
       const name = this.name.value().trim() || baseName(this.folder);
       run("space.new", { name, folder: this.folder, tab: agent.name, ...launch });
+      this.remember(this.folder);
     } else {
       run("tab.new", { space: this.space()?.id, folder: this.folder || undefined, ...launch });
     }
     localStorage.setItem(LAST, agent.key);
     this.close();
+  }
+
+  // Recent project folders (newest first), shared with every mod so closed projects come back in a click.
+  recents() {
+    const list = shared(RECENT);
+    return Array.isArray(list) ? list.filter((f) => typeof f === "string") : [];
+  }
+
+  remember(folder) {
+    setShared(RECENT, [folder, ...this.recents().filter((f) => f !== folder)].slice(0, RECENT_MAX));
   }
 
   others() {
@@ -170,14 +183,28 @@ export default class VoProyecto extends View {
       : this.vo === null ? "Sin .vo/ · «Iniciar VO» le pide al agente que proponga vo init"
       : `Proyecto VO · ${counts.todo ?? 0} por hacer · ${counts["in-progress"] ?? 0} en curso · ${counts["ready-for-review"] ?? 0} para revisar`;
     const shell = this.agent === "shell";
+    const open = new Set(spaces().map((s) => placeOf(s, panes())));
+    const recent = project ? this.recents().filter((f) => !open.has(f)).slice(0, 6) : [];
 
     return v_flex().id("vo-proyecto").track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
       .size_full().min_h(0).p(18).bg(t.popover).text_color(t.foreground)
       .child(h_flex().items_center()
-        .child(div().flex_1().text_size(15).font_semibold().child(project ? "Nuevo proyecto" : "Nuevo agente"))
+        .child(div().flex_1().min_w(0).truncate().text_size(15).font_semibold()
+          .child(project ? "Abrir proyecto" : this.space() ? `Nuevo agente en ${this.space().name}` : "Nuevo agente"))
         .child(div().text_size(11).text_color(t.dim).child("⌘↩ crear · Esc")))
       .child(label(project ? "Carpeta" : "Carpeta del agente"))
       .child(folderRow)
+      .when(project && recent.length > 0, (el) => el
+        .child(label("Recientes"))
+        .child(h_flex().gap(6).flex_wrap().children(recent.map((f) => {
+          const on = this.folder === f;
+          return h_flex().id(`vp-recent-${f}`).h(26).px(10).items_center().rounded(13).text_size(11.5)
+            .border_1().border_color(on ? t.accent : t.input).bg(on ? t.selected : t.background)
+            .text_color(on ? t.foreground : t.muted).cursor_pointer().hover((s) => s.border_color(t.accent))
+            .tooltip(tilde(f))
+            .on_click((_e, cx) => { this.folder = f; this.error = ""; this.inspect(cx); cx.notify(); })
+            .child(baseName(f));
+        }))))
       .when(Boolean(voLine), (el) => el.child(div().pt(6).text_size(11).text_color(this.vo ? t.accent : t.dim).child(voLine)))
       .when(project, (el) => el
         .child(label("Nombre"))
