@@ -1,0 +1,5 @@
+{
+  "programs": {
+    "vos": { "name": "VO", "icon": "mods/vo-brand/vo.svg", "tint": true, "tile": "#1c1d21", "color": "#F5B94F", "match": ["vo", "vos.mjs"] }
+  }
+}
