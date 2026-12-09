@@ -4,8 +4,8 @@
 
 ### Projects sidebar
 
-- **One card per project.** Each project is its own bordered card with space between them; the
-  project on screen has the accent border. No more guessing where one project ends.
+- **One card per project.** Each project is its own white card with space between them; the
+  project on screen has the accent border and an accent bar on its left. No more guessing where one project ends.
 - **Agents and terminals apart.** An open card lists its agents and its plain terminals under
   their own small titles ("AGENTES 3", "TERMINALES 2"). Idle agents show a hollow dot.
 - **Folded cards summarize** what they hold ("3 agentes · 2 terminales"); the fold arrow moved to

@@ -419,11 +419,12 @@ export default class VoProyectos extends View {
       .when(shellKids.length > 0, (el) => el.child(this.groupLabel(t, "Terminales", shellKids.length).when(agentKids.length > 0, (x) => x.mt(4)))
         .children(shellKids.map((p) => this.child(t, s, p, false))));
 
-    return v_flex().id(`vp-card-${s.id}`).flex_none().when(depth > 0, (el) => el.ml(14))
-      .rounded(10).border_1().border_color(s.active ? t.accent : t.border)
-      .bg(s.active ? t.background : t.chrome)
-      .child(header)
-      .when(Boolean(body), (el) => el.child(body));
+    // Every card is white on the gray sidebar; the shown one adds the accent border and a left bar.
+    const card = v_flex().flex_1().min_w(0).child(header).when(Boolean(body), (el) => el.child(body));
+    return h_flex().id(`vp-card-${s.id}`).flex_none().items_stretch().overflow_hidden().when(depth > 0, (el) => el.ml(14))
+      .rounded(10).border_1().border_color(s.active ? t.accent : t.border).bg(t.background)
+      .when(s.active, (el) => el.child(div().w(3).flex_none().bg(t.accent)))
+      .child(card);
   }
 
   runningSection(t, entries, spaceById, paneByAddress) {
