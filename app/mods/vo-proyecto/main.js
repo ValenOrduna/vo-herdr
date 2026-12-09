@@ -1,29 +1,45 @@
-// VO project dialog (Spanish UI by request).
+// VO project and agent dialog (Spanish UI by request).
 // mode "proyecto": pick a folder and open it as a new space, optionally with an agent in its first tab.
 // mode "agente": add another agent tab to the current space (each project can run several agents).
+// Both can hand the agent its first message: free text or a VO workflow preset.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { props, closeOverlay, theme, spaces, panes, run, pickFolder } from "herdr";
+import { props, closeOverlay, openOverlay, theme, spaces, panes, run, pickFolder, checking } from "herdr";
+import { AGENTS, SHELL, PRESETS, presetTask, baseName, tilde, gitRoot, board, placeOf } from "./kit.js";
 
-const AGENTS = [
-  { key: "claude", name: "Claude", color: "#D97757", argv: ["claude"] },
-  { key: "codex", name: "Codex", color: "#10A37F", argv: ["codex"] },
-  { key: "agy", name: "Antigravity", color: "#4285F4", argv: ["agy"] },
-  { key: "shell", name: "Terminal", color: "#8A8D93", argv: null },
-];
-
-const baseName = (path) => String(path || "").replace(/\/+$/, "").split("/").pop() || "";
+const CHOICES = [...AGENTS, SHELL];
+const LAST = "vo.lastAgent";
 
 export default class VoProyecto extends View {
   init(_props, cx) {
     const p = props() ?? {};
     this.mode = p.mode === "agente" ? "agente" : "proyecto";
-    this.agent = "claude";
-    this.folder = this.mode === "agente" ? (p.folder ?? panes().find((x) => x.focused)?.cwd ?? "") : "";
+    const last = localStorage.getItem(LAST);
+    this.agent = CHOICES.some((a) => a.key === last) ? last : "claude";
+    this.preset = p.preset ?? "libre";
+    this.folder = this.mode === "agente" ? (p.folder || this.spaceFolder()) : "";
     this.error = "";
+    this.vo = undefined; // undefined: not asked yet; null: no .vo/; else the board
     this.name = InputState.new({ value: "", placeholder: "Nombre (opcional)" });
     this.name.on("submit", () => this.submit());
+    this.task = InputState.new({ value: "", placeholder: "Primera instrucción para el agente (opcional)" });
+    this.task.on("submit", () => this.submit());
     this.handle = cx.focus_handle();
+    if (checking()) return;
+    if (this.mode === "agente") {
+      this.task.focus();
+      cx.timer.after(300, () => this.task.focus());
+      this.inspect(cx);
+    }
+  }
+
+  space() {
+    const id = props()?.space;
+    return spaces().find((s) => s.id === id) ?? spaces().find((s) => s.active);
+  }
+
+  spaceFolder() {
+    return placeOf(this.space(), panes());
   }
 
   close() {
@@ -31,69 +47,157 @@ export default class VoProyecto extends View {
     if (id) closeOverlay(id);
   }
 
-  choose(cx) {
+  // Is the folder a VO project? Fills this.vo and drops a preset that no longer applies.
+  inspect(cx) {
+    const folder = this.folder;
+    this.vo = undefined;
     cx.spawn(async (cx) => {
-      const folder = await pickFolder({ prompt: "Elegí la carpeta del proyecto" });
-      if (folder) { this.folder = folder; this.error = ""; }
+      let found = null;
+      try { found = await board((await gitRoot(folder)) ?? folder); } catch { found = null; }
+      if (folder !== this.folder) return;
+      this.vo = found;
+      const preset = PRESETS.find((x) => x.key === this.preset);
+      if (!preset || !this.usable(preset)) this.preset = "libre";
       cx.notify();
     });
   }
 
+  nextTicket() {
+    const rows = this.vo?.rows ?? [];
+    const ready = this.vo?.ready?.[0];
+    return (typeof ready === "string" ? ready : ready?.id)
+      ?? rows.find((r) => r.status === "in-progress")?.id
+      ?? rows.find((r) => r.status === "todo")?.id
+      ?? null;
+  }
+
+  usable(preset) {
+    if (preset.key === "libre") return true;
+    if (preset.noVo) return this.vo === null;
+    if (!this.vo) return false;
+    return !preset.needsTicket || Boolean(this.nextTicket());
+  }
+
+  choose(cx) {
+    cx.spawn(async (cx) => {
+      const folder = await pickFolder({ prompt: "Elegí la carpeta del proyecto" });
+      if (folder) { this.folder = folder; this.error = ""; this.inspect(cx); }
+      cx.notify();
+    });
+  }
+
+  firstMessage(agent) {
+    if (!agent.argv) return undefined;
+    const typed = this.task.value().trim();
+    if (typed) return typed;
+    const preset = PRESETS.find((x) => x.key === this.preset);
+    return preset?.task && this.usable(preset) ? presetTask(preset, this.nextTicket()) : undefined;
+  }
+
   submit() {
-    const agent = AGENTS.find((a) => a.key === this.agent);
+    const agent = CHOICES.find((a) => a.key === this.agent) ?? AGENTS[0];
+    const task = this.firstMessage(agent);
+    const launch = agent.argv ? { argv: agent.argv, ...(task ? { task } : {}) } : {};
     if (this.mode === "proyecto") {
       if (!this.folder) { this.error = "Elegí una carpeta primero."; return; }
       const name = this.name.value().trim() || baseName(this.folder);
-      run("space.new", { name, folder: this.folder, tab: agent.name, ...(agent.argv ? { argv: agent.argv } : {}) });
+      run("space.new", { name, folder: this.folder, tab: agent.name, ...launch });
     } else {
-      const space = spaces().find((s) => s.id === props()?.space) ?? spaces().find((s) => s.active);
-      run("tab.new", { space: space?.id, folder: this.folder || undefined, name: agent.name, ...(agent.argv ? { argv: agent.argv } : {}) });
+      run("tab.new", { space: this.space()?.id, folder: this.folder || undefined, ...launch });
     }
+    localStorage.setItem(LAST, agent.key);
     this.close();
+  }
+
+  others() {
+    this.close();
+    openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 });
+  }
+
+  key(e, cx) {
+    if (e.key === "escape") { this.close(); cx.stop_propagation(); return; }
+    if (e.modifiers?.platform && e.key === "enter") { this.submit(); cx.stop_propagation(); return; }
+    // ⌘1…4 pick the agent without leaving the text field.
+    const n = Number(e.key);
+    if (e.modifiers?.platform && n >= 1 && n <= CHOICES.length) {
+      this.agent = CHOICES[n - 1].key;
+      cx.stop_propagation();
+      cx.notify();
+    }
   }
 
   render(cx) {
     const t = theme();
     const project = this.mode === "proyecto";
-    const label = (text) => div().pt(14).pb(7).text_size(11.5).text_color(t.dim).child(text);
+    const label = (text, hint) => h_flex().pt(14).pb(7).items_center().gap(6).text_size(11.5).text_color(t.dim)
+      .child(div().child(text))
+      .when(Boolean(hint), (el) => el.child(div().flex_1()).child(div().text_size(10.5).child(hint)));
     const button = (id, text, primary, action) => h_flex().id(id).h(32).px(14).items_center().rounded(8)
       .border_1().border_color(primary ? t.accent : t.input).bg(primary ? t.accent : t.raised)
       .text_color(primary ? t.accent_foreground : t.foreground).text_size(12.5).font_medium().cursor_pointer()
       .hover((s) => s.opacity(0.88)).on_click(action).child(text);
-    const agent = (a) => {
+    const agent = (a, i) => {
       const on = this.agent === a.key;
       return h_flex().id(`vp-${a.key}`).flex_1().h(38).items_center().justify_center().gap(7).rounded(9)
         .border_1().border_color(on ? a.color : t.input).bg(on ? a.color : t.raised)
         .text_color(on ? "#ffffff" : t.foreground).text_size(12.5).font_semibold().cursor_pointer()
-        .hover((s) => s.opacity(0.88))
+        .hover((s) => s.opacity(0.88)).tooltip(`${a.name} (⌘${i + 1})`)
         .on_click((_e, cx) => { this.agent = a.key; cx.notify(); })
         .child(div().size(8).rounded(4).bg(on ? "#ffffff" : a.color))
         .child(a.name);
+    };
+    const chip = (p) => {
+      const on = this.preset === p.key;
+      const ok = this.usable(p);
+      return h_flex().id(`vp-preset-${p.key}`).h(26).px(10).items_center().rounded(13).text_size(11.5)
+        .border_1().border_color(on ? t.accent : t.input).bg(on ? t.selected : t.background)
+        .text_color(on ? t.foreground : ok ? t.muted : t.dim).opacity(ok ? 1 : 0.5)
+        .when(ok, (el) => el.cursor_pointer().hover((s) => s.border_color(t.accent))
+          .on_click((_e, cx) => { this.preset = p.key; cx.notify(); }))
+        .tooltip(p.task ? presetTask(p, this.nextTicket()) : "Sin instrucción inicial")
+        .child(p.label);
     };
     const folderRow = h_flex().id("vp-folder").h(36).px(10).gap(8).items_center().rounded(9).border_1()
       .border_color(t.input).bg(t.background).cursor_pointer().hover((s) => s.border_color(t.accent))
       .on_click((_e, cx) => this.choose(cx))
       .child(div().flex_1().min_w(0).truncate().text_size(12.5)
         .text_color(this.folder ? t.foreground : t.dim)
-        .child(this.folder ? this.folder.replace(/^\/Users\/[^/]+/, "~") : "Elegir carpeta…"))
+        .child(this.folder ? tilde(this.folder) : "Elegir carpeta…"))
       .child(div().text_size(11.5).text_color(t.accent).child(this.folder ? "Cambiar" : "Buscar"));
+    const counts = this.vo?.counts ?? {};
+    const voLine = !this.folder ? ""
+      : this.vo === undefined ? "Buscando .vo/…"
+      : this.vo === null ? "Sin .vo/ · «Iniciar VO» le pide al agente que proponga vo init"
+      : `Proyecto VO · ${counts.todo ?? 0} por hacer · ${counts["in-progress"] ?? 0} en curso · ${counts["ready-for-review"] ?? 0} para revisar`;
+    const shell = this.agent === "shell";
 
-    return v_flex().id("vo-proyecto").track_focus(this.handle)
-      .on_key_down((e, cx) => { if (e.key === "escape") { this.close(); cx.stop_propagation(); } })
-      .w_full().min_h(0).p(18).bg(t.popover).text_color(t.foreground)
+    return v_flex().id("vo-proyecto").track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
+      .size_full().min_h(0).p(18).bg(t.popover).text_color(t.foreground)
       .child(h_flex().items_center()
         .child(div().flex_1().text_size(15).font_semibold().child(project ? "Nuevo proyecto" : "Nuevo agente"))
-        .child(div().text_size(11).text_color(t.dim).child("Esc")))
+        .child(div().text_size(11).text_color(t.dim).child("⌘↩ crear · Esc")))
       .child(label(project ? "Carpeta" : "Carpeta del agente"))
       .child(folderRow)
+      .when(Boolean(voLine), (el) => el.child(div().pt(6).text_size(11).text_color(this.vo ? t.accent : t.dim).child(voLine)))
       .when(project, (el) => el
         .child(label("Nombre"))
         .child(Input.new(this.name).h(36).px(10).rounded(9).border_1().border_color(t.input)
           .bg(t.background).text_size(12.8).text_color(t.foreground)))
-      .child(label(project ? "Agente para empezar" : "Agente"))
-      .child(h_flex().gap(8).children(AGENTS.map(agent)))
+      .child(label(project ? "Agente para empezar" : "Agente", "⌘1–4"))
+      .child(h_flex().gap(8).children(CHOICES.map(agent)))
+      .when(!shell, (el) => el
+        .child(label("Flujo VO"))
+        .child(h_flex().gap(6).flex_wrap().children(PRESETS.filter((p) => !p.noVo || this.vo === null).map(chip)))
+        .child(div().pt(8))
+        .child(Input.new(this.task).h(36).px(10).rounded(9).border_1().border_color(t.input)
+          .bg(t.background).text_size(12.5).text_color(t.foreground)))
       .when(Boolean(this.error), (el) => el.child(div().pt(8).text_size(11.5).text_color(t.blocked).child(this.error)))
-      .child(h_flex().pt(18).gap(8).justify_end()
+      .child(div().flex_1())
+      .child(h_flex().pt(16).gap(8).items_center()
+        .child(div().id("vp-others").text_size(11.5).text_color(t.dim).cursor_pointer()
+          .hover((s) => s.text_color(t.foreground)).tooltip("Pi, OpenCode, Cursor y otros programas")
+          .on_click(() => this.others()).child("Otros programas…"))
+        .child(div().flex_1())
         .child(button("vp-cancel", "Cancelar", false, () => this.close()))
         .child(button("vp-create", project ? "Crear proyecto" : "Abrir agente", true, (_e, cx) => { this.submit(); cx.notify(); })));
   }

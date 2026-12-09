@@ -1,8 +1,1 @@
-{
-  "place": "none",
-  "title": "Nuevo proyecto",
-  "overlay": { "width": 520, "height": 350 },
-  "palette": [
-    { "title": "Nuevo proyecto VO", "command": "mod.open", "args": { "name": "vo-proyecto" }, "words": "proyecto carpeta space project folder vo", "group": "VO" }
-  ]
-}
+{ "place": "none", "title": "Nuevo proyecto o agente VO" }
