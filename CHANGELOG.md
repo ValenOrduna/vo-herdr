@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **Context counts to the compaction.** «ctx %» now runs to the point where the agent compacts
+  by itself: 100 % = compacting. Claude reads `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` (env or
+  settings.json); Codex reads `model_auto_compact_token_limit`. Without either, it is the share
+  of the whole window, as before. The tooltip shows both: «31 % hasta compactar (a los 400k) ·
+  124k de 1M tokens (12 % de la ventana)».
+- **The real window.** Claude does not send the window size on every hook, and the hook used to
+  guess 200k, so 1M-context models read far too full. Now the window is the reported one, or
+  inferred: a session past the guessed window, or past its autocompact point without
+  compacting, has the 1M window. The state file says where the window came from (`windowSource`).
+
 ## 1.4.0
 
 - **Context per agent.** Every Claude and Codex agent shows how full its context window is,

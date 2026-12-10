@@ -69,7 +69,8 @@ export async function installed(bin) {
 
 // ---------------------------------------------------------------------------------------------
 // Context window per agent terminal, written by the Claude/Codex hooks (app/hooks/vo-context.py)
-// to ~/.local/state/vo-herdr/context/<address>.json: { agent, tokens, window, pct, at }.
+// to ~/.local/state/vo-herdr/context/<address>.json: { agent, tokens, window, windowPct, compactAt, pct, at }.
+// `pct` runs to the point where the agent compacts by itself (100 = compacting), else to the full window.
 export const contextPath = (address) => `${home()}/.local/state/vo-herdr/context/${address}.json`;
 export const CONTEXT_WARN = 60;  // amber: finish the phase soon
 export const CONTEXT_ALERT = 80; // red and one toast: clear or compact now
@@ -81,9 +82,13 @@ export async function readContext(address) {
   } catch { return null; }
 }
 const kTokens = (n) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n ?? 0));
-// "Contexto: 124k de 200k tokens (62 %)" plus what to do about it.
+const kWindow = (n) => (n >= 1_000_000 ? `${+(n / 1_000_000).toFixed(1)}M` : kTokens(n));
+// "Contexto: 31 % hasta compactar (a los 400k) · 124k de 1M tokens (12 % de la ventana)", plus what to do.
 export function contextTip(c) {
-  const what = `Contexto: ${kTokens(c.tokens)} de ${kTokens(c.window)} tokens (${Math.round(c.pct)} %)`;
+  const used = `${kTokens(c.tokens)} de ${kWindow(c.window)} tokens`;
+  const what = c.compactAt
+    ? `Contexto: ${Math.round(c.pct)} % hasta compactar (a los ${kTokens(c.compactAt)}) · ${used} (${Math.round(c.windowPct ?? c.pct)} % de la ventana)`
+    : `Contexto: ${used} (${Math.round(c.pct)} %)`;
   const clear = c.agent === "codex" ? "/new" : "/clear";
   if (c.pct >= CONTEXT_ALERT) return `${what}. Terminá la fase y hacé ${clear}, o /compact si tenés que seguir.`;
   if (c.pct >= CONTEXT_WARN) return `${what}. Buen momento para cerrar la fase; el estado vive en .vo/.`;

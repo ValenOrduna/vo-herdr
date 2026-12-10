@@ -7,7 +7,7 @@
 //     VO binding in keys.json is listed in the sheet
 //   - the layout only uses VO mods that exist here
 // With --herdr it also runs `herdr-app check` on each mod, staged with kit.js as install.sh does.
-import { readFileSync, readdirSync, existsSync, mkdtempSync, cpSync, rmSync } from "node:fs";
+import { readFileSync, readdirSync, existsSync, mkdtempSync, mkdirSync, writeFileSync, cpSync, rmSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -100,6 +100,35 @@ delete env.HC_TERMINAL_ID;
 const quiet = spawnSync("python3", [hook, "claude"], { input: "{}", encoding: "utf8", env });
 if (quiet.status !== 0 || quiet.stdout || quiet.stderr) fail("vo-context.py: outside Herdr it must exit 0 silently");
 ok("vo-context.py compiles and stays silent outside Herdr");
+
+// Inside Herdr: % up to the autocompact point, and the window inferred when Claude does not send it.
+{
+  const dir = mkdtempSync(join(tmpdir(), "vo-ctx-"));
+  const transcript = join(dir, "t.jsonl");
+  const usage = (n) => JSON.stringify({ type: "assistant", message: { usage: { input_tokens: 10, cache_creation_input_tokens: 0, cache_read_input_tokens: n - 10 } } });
+  writeFileSync(transcript, `${usage(50000)}\n${usage(150000)}\n`);
+  const run = (hookJson, extra = {}) => {
+    const e = { ...process.env, HOME: dir, HC_TERMINAL_ID: "tx", CLAUDE_CONFIG_DIR: join(dir, "claude"), ...extra };
+    delete e.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE;
+    Object.assign(e, extra);
+    spawnSync("python3", [hook, "claude"], { input: JSON.stringify({ transcript_path: transcript, session_id: "s", ...hookJson }), encoding: "utf8", env: e });
+    const out = JSON.parse(readFileSync(join(dir, ".local/state/vo-herdr/context/tx.json"), "utf8"));
+    rmSync(join(dir, ".local"), { recursive: true, force: true });
+    return out;
+  };
+  const expect = (name, got, want) => {
+    for (const [k, v] of Object.entries(want)) if (got[k] !== v) fail(`vo-context.py ${name}: ${k} is ${got[k]}, expected ${v}`);
+  };
+  expect("no override, no window", run({}), { window: 200000, windowSource: "guess", pct: 75, compactAt: null });
+  expect("override 40, reported 1M", run({ context_window: { context_window_size: 1000000 } }, { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "40" }),
+    { window: 1000000, windowSource: "agent", compactAt: 400000, pct: 37.5, windowPct: 15 });
+  expect("override 40, past 80k without compacting", run({}, { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "40" }),
+    { window: 1000000, windowSource: "inferred", compactAt: 400000, pct: 37.5 });
+  expect("override from settings.json", (mkdirSync(join(dir, "claude")), writeFileSync(join(dir, "claude/settings.json"), JSON.stringify({ env: { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "50" } })), run({ context_window: { context_window_size: 400000 } })),
+    { compactAt: 200000, pct: 75 });
+  rmSync(dir, { recursive: true, force: true });
+  ok("vo-context.py: % up to the autocompact point; real window reported, inferred or guessed");
+}
 
 console.log("Layout");
 const layout = json(join(APP, "layouts", "vo.json"));

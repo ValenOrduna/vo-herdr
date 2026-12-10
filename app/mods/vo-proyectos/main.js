@@ -157,7 +157,7 @@ export default class VoProyectos extends View {
       if (told.has(key)) continue;
       told.add(key);
       const name = terminalName(a);
-      notify({ title: `${name} · ${a.space_name || "agente"} usó ${Math.round(c.pct)} % del contexto`, body: contextTip(c), level: "warning", timeout: 10000 });
+      notify({ title: `${name} · ${a.space_name || "agente"} ${c.compactAt ? `está al ${Math.round(c.pct)} % de compactar` : `usó ${Math.round(c.pct)} % del contexto`}`, body: contextTip(c), level: "warning", timeout: 10000 });
     }
     if (told.size !== before) localStorage.setItem(CONTEXT_TOLD, JSON.stringify([...told].slice(-60)));
   }
