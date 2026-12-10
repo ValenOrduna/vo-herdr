@@ -13,7 +13,15 @@ import { agents, spaces, panes, machines, run, openOverlay, exec, theme, shared,
 import {
   STATE, DIALOG, kindOf, iconPath, rank, ago, board, placeOf, readHidden, writeHidden, setHidden,
   terminalName, openMenu, closeTerminal, prefs, readContext, contextTip, CONTEXT_WARN, CONTEXT_ALERT,
+  MODES, tabMode, resolveModes, pruneModes,
 } from "./kit.js";
+
+// How each mode reads in a count: "2 autónomos", "1 en review", "3 con revisión humana".
+const MODE_COUNT = {
+  auto: (n) => `${n} autónomo${n > 1 ? "s" : ""}`,
+  review: (n) => `${n} en review`,
+  hitl: (n) => `${n} con revisión humana`,
+};
 
 const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
 const PALETTE = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];
@@ -64,6 +72,9 @@ export default class VoProyectos extends View {
     this.migrate();
     this.look(cx);
     cx.timer.every(2000, (cx) => this.look(cx));
+    // Agent modes: settle the tabs just opened in a mode, and forget closed ones.
+    cx.timer.every(1000, () => resolveModes());
+    cx.timer.every(30000, () => pruneModes());
     cx.timer.after(1500, (cx) => this.status(cx));
     cx.timer.every(GIT_MS, (cx) => { if (window()?.visible !== false) this.status(cx); });
     cx.timer.every(CONTEXT_MS, (cx) => { if (window()?.visible !== false && prefs().context) this.context(cx); });
@@ -388,6 +399,7 @@ export default class VoProyectos extends View {
       .child(this.paneIcon(t, p, kind))
       .child(h_flex().flex_1().min_w(0).gap(6).items_center().text_size(12.5)
         .child(div().flex_initial().min_w(0).truncate().text_color(on ? t.foreground : t.muted).font_medium().child(name))
+        .when(Boolean(this.modeTag(t, p.tab, p.pane)), (el) => el.child(this.modeTag(t, p.tab, p.pane)))
         .when(Boolean(extra), (el) => el.child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(extra))))
       .when(!hovered && agent && Boolean(this.contextTag(t, p.terminal)), (el) => el.child(this.contextTag(t, p.terminal)))
       .when(!hovered && Boolean(tag), (el) => el.child(tag))
@@ -398,11 +410,32 @@ export default class VoProyectos extends View {
         .child(this.iconButton(t, `vp-more-${p.pane}`, "more", "Más acciones (o clic derecho)", menu)));
   }
 
-  // A small group title inside a card: "AGENTES 3".
-  groupLabel(t, text, count) {
+  // A small group title inside a card: "AGENTES 3", and for agents how many run in each mode.
+  groupLabel(t, text, count, tabs = null, key = "") {
     return h_flex().h(20).flex_none().pl(8).pr(6).gap(6).items_center().text_size(10).font_semibold().text_color(t.dim)
       .child(div().child(text.toUpperCase()))
-      .child(div().opacity(0.7).child(String(count)));
+      .child(div().opacity(0.7).child(String(count)))
+      .when(Boolean(tabs), (el) => el.child(div().flex_1()).children(this.modeCounts(t, tabs, key)));
+  }
+
+  // The mode an agent was opened in, as a small colored tag ("Auto", "Review", "HITL").
+  modeTag(t, tabId, id) {
+    const m = tabMode(tabId);
+    if (!m) return null;
+    return div().id(`vp-mode-${id}`).flex_none().px(5).rounded(4).border_1().border_color(m.color)
+      .text_size(9.5).font_semibold().text_color(m.color).tooltip(`${m.label}: ${m.hint}`).child(m.tag);
+  }
+
+  // "● 2 ● 1": agents per mode, in the mode colors, each with its count in words on hover.
+  modeCounts(t, tabs, key) {
+    return MODES.map((m) => {
+      const n = tabs.filter((id) => tabMode(id)?.key === m.key).length;
+      if (!n) return null;
+      return h_flex().id(`vp-modes-${key}-${m.key}`).flex_none().gap(3).items_center().text_size(10.5).font_medium()
+        .text_color(m.color).tooltip(MODE_COUNT[m.key](n))
+        .child(div().size(6).rounded(3).bg(m.color))
+        .child(div().child(String(n)));
+    }).filter(Boolean);
   }
 
   // One project = one card: header (name, status, actions), a line with branch / changes / VO,
@@ -466,7 +499,7 @@ export default class VoProyectos extends View {
         .child("Sin terminales ·")
         .child(div().id(`vp-empty-add-${s.id}`).text_color(t.accent).cursor_pointer().hover((x) => x.opacity(0.8))
           .on_click(() => this.add("agente", s)).child("abrir un agente"))))
-      .when(agentKids.length > 0, (el) => el.child(this.groupLabel(t, "Agentes", agentKids.length))
+      .when(agentKids.length > 0, (el) => el.child(this.groupLabel(t, "Agentes", agentKids.length, agentKids.map((p) => p.tab), s.id))
         .children(agentKids.map((p) => this.child(t, s, p, true))))
       .when(shellKids.length > 0, (el) => el.child(this.groupLabel(t, "Terminales", shellKids.length).when(agentKids.length > 0, (x) => x.mt(4)))
         .children(shellKids.map((p) => this.child(t, s, p, false))));
@@ -487,6 +520,7 @@ export default class VoProyectos extends View {
         .on_click((_e, cx) => { cx.stop_propagation(); run("vo-tabs.attention"); }).child(`● ${waiting}`) : null,
       working ? div().id("vp-sum-working").text_color(t.working).tooltip(`${working} trabajando`).child(`◌ ${working}`) : null,
       done ? div().id("vp-sum-done").text_color(t.done).tooltip(`${done} terminaron`).child(`✓ ${done}`) : null,
+      ...this.modeCounts(t, entries.map((a) => a.tab), "all"),
     ].filter(Boolean);
     const toggle = (cx) => {
       this.agentsOpen = !this.agentsOpen;
@@ -531,6 +565,7 @@ export default class VoProyectos extends View {
               .child(h_flex().gap(4).items_center().min_w(0)
                 .when(a.pinned, (el) => el.child(svg(ICON("pin")).size(10).flex_none().text_color(t.accent)))
                 .child(div().flex_none().text_size(12).font_medium().text_color(t.foreground).child(name))
+                .when(Boolean(this.modeTag(t, a.tab, a.address)), (el) => el.child(this.modeTag(t, a.tab, a.address)))
                 .child(div().min_w(0).truncate().text_size(11).text_color(t.dim).child(`· ${project}`)))
               .when(Boolean(doing), (el) => el.child(div().truncate().text_size(10.5).text_color(t.dim).child(doing))))
             .when(!hovered, (el) => el.child(v_flex().flex_none().items_end().gap(2)

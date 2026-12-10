@@ -5,7 +5,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { Button, h_flex, Scrollbar, ScrollHandle } from "gpui-base";
 import { spaces, panes, agents, checking, run, openOverlay, theme, window, shared, setShared, layout, settings, nextCommand, notify, setBadge, setWindowTitle } from "herdr";
-import { DIALOG, PRESETS, STATE, preferredAgent, presetTask, placeOf, rank, setHidden, confirmRemoveProject, loadPrefs, prefs, usageOn } from "./kit.js";
+import { DIALOG, PRESETS, STATE, preferredAgent, presetTask, placeOf, rank, setHidden, confirmRemoveProject, loadPrefs, prefs, usageOn, launchAgentTab } from "./kit.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
 
 
@@ -110,7 +110,7 @@ export default class Tabs extends View {
     if (!prefs().workflow) return this.off("El flujo VO está apagado");
     const agent = preferredAgent();
     const preset = PRESETS.find((p) => p.key === "next");
-    run("tab.new", { space: space?.id, argv: agent.argv, task: presetTask(preset) });
+    launchAgentTab({ agent, mode: "hitl", task: presetTask(preset), space: space?.id });
   }
 
   // Jump to the agent that has waited longest for you, else the one that finished.

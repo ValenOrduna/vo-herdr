@@ -136,8 +136,8 @@ export const rank = (status) => STATE[status]?.rank ?? 9;
 
 // Dialog sizes, so every caller opens the same dialog at the same size.
 export const DIALOG = {
-  proyecto: { width: 560, height: 560 },
-  agente: { width: 540, height: 440 },
+  proyecto: { width: 580, height: 660 },
+  agente: { width: 560, height: 540 },
   rama: { width: 500, height: 430 },
   confirm: { width: 460, height: 250 },
   guide: { width: 820, height: 680 },
@@ -156,6 +156,127 @@ export const PRESETS = [
 export const presetTask = (preset, ticket) => preset.task
   .replace(" for {ticket}", ticket ? ` for ticket ${ticket}` : "")
   .replace("{ticket}", ticket ?? "the next todo ticket");
+
+// ---------------------------------------------------------------------------------------------
+// Agent modes: how much a new agent may do on its own, as in the VO skills.
+//   hitl   → vo-implement: human in the loop; builds with you, asks before acting (normal approvals).
+//   auto   → vo-harness: works one ticket end to end, pre-authorized, stops at ready-for-review.
+//   review → vo-review: reads the diff and reports; file edits are blocked where the agent allows it.
+// The mode is fixed at launch (the permission flags go on the agent's command line), so a tab
+// keeps the mode it was opened with. `vo.modes` maps tab id → { mode, agent, at }.
+export const MODES = [
+  { key: "hitl", label: "Human in the loop", tag: "HITL", color: "#2F9E6E", skill: "vo-implement",
+    hint: "Construye con vos: te consulta las decisiones y pide permiso antes de actuar." },
+  { key: "auto", label: "Autónomo", tag: "Auto", color: "#8B5CF6", skill: "vo-harness",
+    hint: "Trabaja solo de punta a punta y frena en «para revisar»: sin push, PR ni merge." },
+  { key: "review", label: "Review", tag: "Review", color: "#0EA5E9", skill: "vo-review",
+    hint: "Revisa el diff en Spec, Standards y Safety. Solo lee: no edita archivos." },
+];
+export const modeByKey = (key) => MODES.find((m) => m.key === key) ?? null;
+
+// Permission flags per agent and mode. Claude: --permission-mode (auto runs without asking, with
+// its safety checks); review also denies the editing tools. Codex: sandbox + approval policy.
+// Antigravity: --mode. An agent missing here launches without flags in every mode.
+export const MODE_ARGS = {
+  claude: {
+    hitl: ["--permission-mode", "manual"],
+    auto: ["--permission-mode", "auto"],
+    review: ["--permission-mode", "auto", "--disallowed-tools", "Edit Write NotebookEdit"],
+  },
+  codex: {
+    hitl: ["--sandbox", "workspace-write", "--ask-for-approval", "on-request"],
+    auto: ["--sandbox", "workspace-write", "--ask-for-approval", "never"],
+    review: ["--sandbox", "read-only", "--ask-for-approval", "never"],
+  },
+  agy: {
+    hitl: [],
+    auto: ["--mode", "auto"],
+    review: ["--mode", "plan"],
+  },
+};
+export const modeArgv = (agent, mode) => (agent?.argv ? [...agent.argv, ...(MODE_ARGS[agent.key]?.[mode] ?? [])] : null);
+
+/**
+ * The first message for an agent in a mode, or { error } when the mode cannot start.
+ *   typed: what the person wrote; preset: a PRESETS entry (Human in the loop only); ticket: a known ticket;
+ *   vo: true when the folder has .vo/ and the VO workflow is on.
+ */
+export function modeTask(mode, { typed = "", preset = null, ticket = null, vo = false } = {}) {
+  typed = typed.trim();
+  if (mode === "auto") {
+    const rules = "Stop at ready-for-review: no push, PR or merge. Stop and ask only for credentials, production actions or a BLOCKED gate.";
+    if (vo) {
+      const what = ticket ? `ticket ${ticket}` : "the next AFK ticket (vo next --afk)";
+      return { task: `Use vo-harness. You are pre-authorized for this run, so skip the confirmation gate: ${what}, with the project's configured budgets, on an isolated branch. ${rules}${typed ? `\nAlso: ${typed}` : ""}` };
+    }
+    if (!typed) return { error: "Un agente autónomo necesita una tarea: escribila abajo (o abrí un proyecto VO)." };
+    return { task: `Work on this task autonomously until it is done, without asking me to confirm each step. Check your work with the project's tests. ${rules}\nTask: ${typed}` };
+  }
+  if (mode === "review") {
+    const base = vo || ticket
+      ? `Use vo-review on the current diff (Spec, Standards, Safety)${ticket ? ` for ticket ${ticket}` : ""}.`
+      : "Review the current git diff on three separate axes: Spec, Standards and Safety. Cite file and line for every finding.";
+    return { task: `${base} This session is read-only: report findings, do not edit files.${typed ? `\nFocus: ${typed}` : ""}` };
+  }
+  if (typed) return { task: typed };
+  return { task: preset?.task ? presetTask(preset, ticket) : undefined };
+}
+
+// Tab ids per space, to find the tab a command just opened.
+const tabIds = () => new Set(spaces().flatMap((s) => (s.tabs ?? []).map((t) => t.id)));
+export const MODES_KEY = "vo.modes";
+const PENDING_KEY = "vo.modes.pending";
+export const tabModes = () => {
+  const v = shared(MODES_KEY);
+  return v && typeof v === "object" && !Array.isArray(v) ? v : {};
+};
+export const tabMode = (tabId) => modeByKey(tabModes()[tabId]?.mode);
+
+/**
+ * Opens an agent in a mode: a new tab in `space`, or a new space when `newSpace` is given
+ * ({ name, folder }). Records the new tab's mode; when the tab is not there yet, leaves a
+ * pending claim that resolveModes() settles (the sidebar calls it on its timer).
+ */
+export function launchAgentTab({ agent, mode, task, space, folder, name, newSpace }) {
+  const before = [...tabIds()];
+  const argv = mode ? modeArgv(agent, mode) : agent.argv;
+  const launch = argv ? { argv, ...(task ? { task } : {}) } : {};
+  if (newSpace) run("space.new", { name: newSpace.name, folder: newSpace.folder, tab: agent.name, ...launch });
+  else run("tab.new", { space, folder: folder || undefined, ...(name ? { name } : {}), ...launch });
+  if (!mode) return;
+  const pending = Array.isArray(shared(PENDING_KEY)) ? shared(PENDING_KEY) : [];
+  setShared(PENDING_KEY, [...pending, { before, space: newSpace ? null : space ?? null, mode, agent: agent.key, at: Date.now() }]);
+  resolveModes();
+}
+
+/** Gives each pending claim the newest tab that appeared after it (in its space, if it named one). */
+export function resolveModes() {
+  const pending = Array.isArray(shared(PENDING_KEY)) ? shared(PENDING_KEY) : [];
+  if (!pending.length) return;
+  const modes = { ...tabModes() };
+  const left = [];
+  for (const claim of pending) {
+    const was = new Set(claim.before);
+    const fresh = spaces()
+      .filter((s) => !claim.space || s.id === claim.space)
+      .flatMap((s) => (s.tabs ?? []).map((t) => t.id))
+      .filter((id) => !was.has(id) && !modes[id]);
+    if (fresh.length) modes[fresh[fresh.length - 1]] = { mode: claim.mode, agent: claim.agent, at: claim.at };
+    else if (Date.now() - claim.at < 30000) left.push(claim); // give the app a moment; then drop it
+  }
+  setShared(MODES_KEY, modes);
+  setShared(PENDING_KEY, left);
+}
+
+/** Forgets the modes of tabs that are gone (only when the app reports spaces at all). */
+export function pruneModes() {
+  const all = spaces();
+  if (!all.length) return;
+  const live = tabIds();
+  const modes = tabModes();
+  const kept = Object.fromEntries(Object.entries(modes).filter(([id]) => live.has(id)));
+  if (Object.keys(kept).length !== Object.keys(modes).length) setShared(MODES_KEY, kept);
+}
 
 // macOS shortcuts. keys.json binds them; scripts/check.mjs keeps both in step.
 export const SHORTCUTS = [

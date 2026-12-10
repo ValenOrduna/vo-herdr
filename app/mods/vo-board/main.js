@@ -5,7 +5,7 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, run, theme, setShared, window, checking, watchFolder } from "herdr";
-import { PRESETS, presetTask, baseName, gitRoot, board, placeOf, enabledAgents, preferredAgent, prefs } from "./kit.js";
+import { PRESETS, presetTask, baseName, gitRoot, board, placeOf, enabledAgents, preferredAgent, prefs, modeTask, launchAgentTab } from "./kit.js";
 
 const POLL_MS = 30000;
 const ORDER = ["blocked", "in-progress", "todo", "ready-for-review", "done"];
@@ -76,14 +76,18 @@ export default class VoBoard extends View {
 
   space() { return spaces().find((s) => s.active); }
 
+  // Board actions start agents in their mode: «Revisar» a Review agent, the rest Human in the loop.
   launchAgent(presetKey, ticket) {
     const preset = PRESETS.find((p) => p.key === presetKey);
-    const a = this.agent();
-    run("tab.new", { space: this.space()?.id, folder: this.root ?? undefined, argv: a.argv, task: presetTask(preset, ticket) });
+    const mode = presetKey === "review" ? "review" : "hitl";
+    const { task } = mode === "review" ? modeTask("review", { ticket, vo: true }) : { task: presetTask(preset, ticket) };
+    launchAgentTab({ agent: this.agent(), mode, task, space: this.space()?.id, folder: this.root ?? undefined });
   }
 
+  // vos commands; `vos pipeline` runs the agents unattended, so its tab counts as Autónomo.
   launchVos(args, name) {
-    run("tab.new", { space: this.space()?.id, folder: this.root ?? undefined, name, argv: ["vos", ...args] });
+    const mode = args[0] === "pipeline" ? "auto" : null;
+    launchAgentTab({ agent: { key: "vos", name, argv: ["vos", ...args] }, mode, space: this.space()?.id, folder: this.root ?? undefined, name });
   }
 
   render(cx) {

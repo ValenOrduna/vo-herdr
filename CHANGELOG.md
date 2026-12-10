@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Agent modes.** A new agent starts in one of three modes, as in the VO skills:
+  **Human in the loop** (`vo-implement`: builds with you, normal approvals), **Autónomo**
+  (`vo-harness`: pre-authorized for one ticket, stops at ready-for-review, no push/PR/merge) or
+  **Review** (`vo-review`: reads the diff and reports). The mode sets the permission flags
+  (Claude `--permission-mode`, Review also denies Edit/Write; Codex `--sandbox` and
+  `--ask-for-approval`; Antigravity `--mode`) and the first message. ⌥1–3 picks it in the dialog.
+- **Modes in the sidebar.** Each agent shows its mode tag (HITL, Auto, Review); every project card
+  and the Agentes section count agents per mode. Board actions open in their mode (Revisar →
+  Review, Implementar → HITL, Pipeline → Autónomo). `scripts/check.mjs` checks every mode flag
+  against each installed agent's `--help`.
 - **Context counts to the compaction.** «ctx %» now runs to the point where the agent compacts
   by itself: 100 % = compacting. Claude reads `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` (env or
   settings.json); Codex reads `model_auto_compact_token_limit`. Without either, it is the share

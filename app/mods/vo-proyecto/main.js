@@ -2,14 +2,20 @@
 // mode "proyecto": pick a folder and open it as a new space, optionally with an agent in its first tab.
 // mode "agente": add another agent tab to the current space (each project can run several agents).
 // Both can hand the agent its first message: free text or a VO workflow preset.
+// Every agent starts in a mode (Human in the loop, Autónomo, Review): it sets the permission flags and the
+// first message, and the sidebar shows it next to the agent (kit.js MODES).
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { props, closeOverlay, openOverlay, theme, spaces, panes, run, pickFolder, checking, shared, setShared } from "herdr";
-import { SHELL, PRESETS, presetTask, baseName, tilde, gitRoot, board, placeOf, enabledAgents, prefs } from "./kit.js";
+import {
+  SHELL, PRESETS, presetTask, baseName, tilde, gitRoot, board, placeOf, enabledAgents, prefs,
+  MODES, modeByKey, modeTask, launchAgentTab,
+} from "./kit.js";
 
 // Only the agents this person uses (Ajustes de VO), plus a plain terminal.
 const choices = () => [...enabledAgents(), SHELL];
 const LAST = "vo.lastAgent";
+const LAST_MODE = "vo.lastMode";
 const RECENT = "vo.recentFolders";
 const RECENT_MAX = 8;
 
@@ -20,12 +26,13 @@ export default class VoProyecto extends View {
     const last = localStorage.getItem(LAST);
     this.agent = choices().some((a) => a.key === last) ? last : choices()[0].key;
     this.preset = p.preset ?? "libre";
+    this.agentMode = modeByKey(p.agentMode ?? localStorage.getItem(LAST_MODE))?.key ?? "hitl";
     this.folder = this.mode === "agente" ? (p.folder || this.spaceFolder()) : "";
     this.error = "";
     this.vo = undefined; // undefined: not asked yet; null: no .vo/; else the board
     this.name = InputState.new({ value: "", placeholder: "Nombre (opcional)" });
     this.name.on("submit", () => this.submit());
-    this.task = InputState.new({ value: "", placeholder: "Primera instrucción para el agente (opcional)" });
+    this.task = InputState.new({ value: "", placeholder: "Escribí acá (Enter crea el agente)" });
     this.task.on("submit", () => this.submit());
     this.handle = cx.focus_handle();
     if (checking()) return;
@@ -95,29 +102,35 @@ export default class VoProyecto extends View {
     });
   }
 
+  // The first message for this agent and mode: { task } or { error }.
   firstMessage(agent) {
-    if (!agent.argv) return undefined;
-    const typed = this.task.value().trim();
-    if (typed) return typed;
-    if (!this.workflow()) return undefined;
-    const preset = PRESETS.find((x) => x.key === this.preset);
-    return preset?.task && this.usable(preset) ? presetTask(preset, this.nextTicket()) : undefined;
+    if (!agent.argv) return { task: undefined };
+    const flow = this.workflow();
+    const preset = flow ? PRESETS.find((x) => x.key === this.preset) : null;
+    return modeTask(this.agentMode, {
+      typed: this.task.value(),
+      preset: preset && this.usable(preset) ? preset : null,
+      ticket: this.agentMode === "hitl" ? this.nextTicket() : null, // auto picks an AFK ticket itself
+      vo: flow && Boolean(this.vo),
+    });
   }
 
   submit() {
     const list = choices();
     const agent = list.find((a) => a.key === this.agent) ?? list[0];
-    const task = this.firstMessage(agent);
-    const launch = agent.argv ? { argv: agent.argv, ...(task ? { task } : {}) } : {};
+    if (this.mode === "proyecto" && !this.folder) { this.error = "Elegí una carpeta primero."; return; }
+    const { task, error } = this.firstMessage(agent);
+    if (error) { this.error = error; return; }
+    const mode = agent.argv ? this.agentMode : null; // a plain terminal has no mode
     if (this.mode === "proyecto") {
-      if (!this.folder) { this.error = "Elegí una carpeta primero."; return; }
       const name = this.name.value().trim() || baseName(this.folder);
-      run("space.new", { name, folder: this.folder, tab: agent.name, ...launch });
+      launchAgentTab({ agent, mode, task, newSpace: { name, folder: this.folder } });
       this.remember(this.folder);
     } else {
-      run("tab.new", { space: this.space()?.id, folder: this.folder || undefined, ...launch });
+      launchAgentTab({ agent, mode, task, space: this.space()?.id, folder: this.folder });
     }
     localStorage.setItem(LAST, agent.key);
+    if (mode) localStorage.setItem(LAST_MODE, mode);
     this.close();
   }
 
@@ -139,8 +152,15 @@ export default class VoProyecto extends View {
   key(e, cx) {
     if (e.key === "escape") { this.close(); cx.stop_propagation(); return; }
     if (e.modifiers?.platform && e.key === "enter") { this.submit(); cx.stop_propagation(); return; }
-    // ⌘1…4 pick the agent without leaving the text field.
+    // ⌘1…4 pick the agent and ⌥1…3 the mode, without leaving the text field.
     const n = Number(e.key);
+    if (e.modifiers?.alt && n >= 1 && n <= MODES.length) {
+      this.agentMode = MODES[n - 1].key;
+      this.error = "";
+      cx.stop_propagation();
+      cx.notify();
+      return;
+    }
     const list = choices();
     if (e.modifiers?.platform && n >= 1 && n <= list.length) {
       this.agent = list[n - 1].key;
@@ -151,6 +171,7 @@ export default class VoProyecto extends View {
 
   render(cx) {
     const t = theme();
+    const flowOn = this.workflow();
     const project = this.mode === "proyecto";
     const label = (text, hint) => h_flex().pt(14).pb(7).items_center().gap(6).text_size(11.5).text_color(t.dim)
       .child(div().child(text))
@@ -180,6 +201,22 @@ export default class VoProyecto extends View {
         .tooltip(p.task ? presetTask(p, this.nextTicket()) : "Sin instrucción inicial")
         .child(p.label);
     };
+    // One mode: name, what it does on hover; the color is the one the sidebar uses for it.
+    const modeCard = (m, i) => {
+      const on = this.agentMode === m.key;
+      return v_flex().id(`vp-mode-${m.key}`).flex_1().min_w(0).h(52).px(10).justify_center().gap(2).rounded(9)
+        .border_1().border_color(on ? m.color : t.input).bg(on ? t.selected : t.raised).cursor_pointer()
+        .hover((s) => s.border_color(m.color)).tooltip(`${m.hint} (⌥${i + 1})`)
+        .on_click((_e, cx) => { this.agentMode = m.key; this.error = ""; cx.notify(); })
+        .child(h_flex().gap(6).items_center()
+          .child(div().size(8).flex_none().rounded(4).bg(m.color))
+          .child(div().text_size(12.5).font_semibold().text_color(on ? t.foreground : t.muted).child(m.label)))
+        .child(div().truncate().text_size(10.5).text_color(t.dim).child(m.skill));
+    };
+    const currentMode = modeByKey(this.agentMode);
+    const taskHint = this.agentMode === "auto"
+      ? (flowOn && this.vo ? "opcional: toma el próximo ticket AFK" : "obligatoria fuera de un proyecto VO")
+      : "opcional";
     const folderRow = h_flex().id("vp-folder").h(36).px(10).gap(8).items_center().rounded(9).border_1()
       .border_color(t.input).bg(t.background).cursor_pointer().hover((s) => s.border_color(t.accent))
       .on_click((_e, cx) => this.choose(cx))
@@ -227,11 +264,14 @@ export default class VoProyecto extends View {
       .child(label(project ? "Agente para empezar" : "Agente", `⌘1–${list.length}`))
       .child(h_flex().gap(8).children(list.map(agent)))
       .when(!shell, (el) => el
-        .when(flow, (el) => el
+        .child(label("Modo", "⌥1–3"))
+        .child(h_flex().gap(8).children(MODES.map(modeCard)))
+        .child(div().pt(6).text_size(11).text_color(t.dim).child(currentMode?.hint ?? ""))
+        .when(flow && this.agentMode === "hitl", (el) => el
           .child(label("Flujo VO"))
-          .child(h_flex().gap(6).flex_wrap().children(PRESETS.filter((p) => !p.noVo || this.vo === null).map(chip)))
+          .child(h_flex().gap(6).flex_wrap().children(PRESETS.filter((p) => p.key !== "review" && (!p.noVo || this.vo === null)).map(chip)))
           .child(div().pt(8)))
-        .when(!flow, (el) => el.child(label("Primera instrucción")))
+        .when(!flow || this.agentMode !== "hitl", (el) => el.child(label(this.agentMode === "review" ? "En qué fijarse" : this.agentMode === "auto" ? "Tarea" : "Primera instrucción", taskHint)))
         .child(Input.new(this.task).h(36).px(10).rounded(9).border_1().border_color(t.input)
           .bg(t.background).text_size(12.5).text_color(t.foreground)))
       .when(Boolean(this.error), (el) => el.child(div().pt(8).text_size(11.5).text_color(t.blocked).child(this.error)))

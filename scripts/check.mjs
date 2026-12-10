@@ -130,6 +130,40 @@ ok("vo-context.py compiles and stays silent outside Herdr");
   ok("vo-context.py: % up to the autocompact point; real window reported, inferred or guessed");
 }
 
+console.log("Agent modes");
+// Every mode's flags must exist in the agent's own --help (checked for the agents installed here),
+// and every agent and mode must be covered, so a renamed CLI flag fails here, not at launch.
+{
+  const kitSrc = readFileSync(join(APP, "shared", "kit.js"), "utf8");
+  const block = /export const MODE_ARGS = (\{[\s\S]*?\n\});/.exec(kitSrc);
+  if (!block) fail("kit.js: MODE_ARGS not found");
+  const MODE_ARGS = Function(`return ${block[1]};`)();
+  const modes = [...kitSrc.matchAll(/\{ key: "(\w+)", label: "[^"]+", tag:/g)].map((m) => m[1]);
+  if (modes.join() !== "hitl,auto,review") fail(`kit.js MODES are ${modes.join()}, expected hitl,auto,review`);
+  const bins = { claude: ["claude"], codex: ["codex"], agy: ["agy"] };
+  let checked = 0;
+  for (const agent of kitAgents) {
+    const table = MODE_ARGS[agent];
+    if (!table) fail(`MODE_ARGS has no entry for ${agent}`);
+    for (const m of modes) if (!Array.isArray(table[m])) fail(`MODE_ARGS.${agent} has no ${m} mode`);
+    const help = spawnSync(bins[agent]?.[0] ?? agent, ["--help"], { encoding: "utf8", timeout: 15000 });
+    if (help.error) continue; // not installed here
+    const text = `${help.stdout}${help.stderr}`;
+    for (const m of modes) {
+      const args = table[m];
+      for (let i = 0; i < args.length; i++) {
+        if (!args[i].startsWith("--")) continue;
+        if (!text.includes(args[i])) fail(`${agent} ${m}: ${args[i]} is not in \`${agent} --help\``);
+        const value = args[i + 1];
+        if (value && !value.startsWith("--") && /choices|possible values|\(/i.test(text) && ["--permission-mode", "--sandbox", "--ask-for-approval", "--mode"].includes(args[i])
+          && !text.includes(value)) fail(`${agent} ${m}: ${args[i]} ${value} is not a value \`${agent} --help\` lists`);
+      }
+    }
+    checked++;
+  }
+  ok(`modes hitl, auto, review for ${kitAgents.join(", ")}; flags match --help of ${checked} installed agent${checked === 1 ? "" : "s"}`);
+}
+
 console.log("Layout");
 const layout = json(join(APP, "layouts", "vo.json"));
 const used = new Set();
