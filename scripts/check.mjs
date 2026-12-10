@@ -171,6 +171,8 @@ console.log("Agent modes");
       }
     }
     if (!text.includes("--model")) fail(`${agent}: --model (stage models) is not in \`${agent} --help\``);
+    const taskFlag = new RegExp(`key: "${agent}"[^\\n]*taskFlag: "([^"]+)"`).exec(kitSrc)?.[1];
+    if (taskFlag && !text.includes(taskFlag)) fail(`${agent}: taskFlag ${taskFlag} is not in \`${agent} --help\``);
     checked++;
   }
   ok(`modes hitl, auto, review for ${kitAgents.join(", ")}; flags match --help of ${checked} installed agent${checked === 1 ? "" : "s"}`);

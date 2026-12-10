@@ -5,11 +5,13 @@ import { exec, home, appHome, run, shared, setShared, openOverlay, spaces, panes
 
 // Every agent VO knows how to launch. Codex runs with --no-daemon: a shared Codex daemon would
 // make later sessions use the first terminal's identity and stop with it. `limits`: the Límites
-// panel has usage windows for it. `usage`: its key in ccusage's per-agent cost.
+// panel has usage windows for it. `usage`: its key in ccusage's per-agent cost. `taskFlag`: the
+// flag that carries the first message, for an agent that rejects it as a bare argument (Herdr's
+// default): `agy "text"` exits with "unexpected argument" and leaves only the shell.
 export const AGENTS = [
   { key: "claude", name: "Claude", color: "#D97757", argv: ["claude"], limits: true, usage: "claude" },
   { key: "codex", name: "Codex", color: "#10A37F", argv: ["codex", "--no-daemon"], limits: true, usage: "codex" },
-  { key: "agy", name: "Antigravity", color: "#4285F4", argv: ["agy"], limits: false, usage: "antigravity" },
+  { key: "agy", name: "Antigravity", color: "#4285F4", argv: ["agy"], limits: false, usage: "antigravity", taskFlag: "--prompt-interactive" },
 ];
 export const SHELL = { key: "shell", name: "Terminal", color: "#8A8D93", argv: null };
 
@@ -281,6 +283,7 @@ export async function launchAgentTab({ agent, mode, task, space, folder, name, n
     const model = await modeModel(agent.key, mode, where);
     if (model) argv = [...argv, "--model", model];
   }
+  if (argv && task && agent.taskFlag) { argv = [...argv, agent.taskFlag, task]; task = undefined; }
   const before = [...tabIds()];
   const launch = argv ? { argv, ...(task ? { task } : {}) } : {};
   if (newSpace) run("space.new", { name: newSpace.name, folder: newSpace.folder, tab: agent.name, ...launch });
