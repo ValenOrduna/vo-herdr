@@ -159,9 +159,31 @@ console.log("Agent modes");
           && !text.includes(value)) fail(`${agent} ${m}: ${args[i]} ${value} is not a value \`${agent} --help\` lists`);
       }
     }
+    if (!text.includes("--model")) fail(`${agent}: --model (stage models) is not in \`${agent} --help\``);
     checked++;
   }
   ok(`modes hitl, auto, review for ${kitAgents.join(", ")}; flags match --help of ${checked} installed agent${checked === 1 ? "" : "s"}`);
+
+  // Stage models: every mode maps to a vo-skills stage and every agent to a vo-skills agent, and
+  // with the real vos table each agent reviews on a different model than it builds.
+  const obj = (name) => {
+    const m = new RegExp(`export const ${name} = (\\{[^}]*\\});`).exec(kitSrc);
+    if (!m) fail(`kit.js: ${name} not found`);
+    return m ? Function(`return ${m[1]};`)() : {};
+  };
+  const MODE_STAGE = obj("MODE_STAGE");
+  const VO_AGENT = obj("VO_AGENT");
+  for (const m of modes) if (!["implement", "review"].includes(MODE_STAGE[m])) fail(`MODE_STAGE.${m} must be implement or review`);
+  for (const agent of kitAgents) if (!VO_AGENT[agent]) fail(`VO_AGENT has no entry for ${agent}`);
+  const table = spawnSync("vos", ["config", "models", "list", "--json"], { encoding: "utf8", timeout: 15000 });
+  if (!table.error && table.status === 0) {
+    const stages = JSON.parse(table.stdout).stages;
+    const modelOf = (stage, agent) => stages.find((x) => x.stage === stage)?.models?.[VO_AGENT[agent]]?.model;
+    for (const agent of kitAgents) {
+      if (modelOf("implement", agent) === modelOf("review", agent)) fail(`${agent} builds and reviews on the same model (${modelOf("review", agent)}): vo config models set`);
+    }
+    ok(`stage models: ${kitAgents.map((a) => `${a} ${modelOf("implement", a)} → ${modelOf("review", a)}`).join(", ")}`);
+  } else ok("stage models: modes and agents mapped (vos not installed here)");
 }
 
 console.log("Layout");

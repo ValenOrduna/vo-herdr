@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **A model per stage.** Each mode starts the agent on the vo-skills model for its stage
+  (`vo config models`): Human in the loop and Autónomo on the implement model, Review on the review
+  model, so Claude builds on Sonnet and reviews on Opus (Codex and Antigravity likewise). Project
+  overrides win; without `vos` the agent keeps its default model. `npm run check` verifies `--model`
+  in each CLI's `--help` and that every agent reviews on a different model than it builds.
+- **Autónomo runs the multi-model pipeline.** In a VO project, Autónomo opens `vos pipeline <ticket>
+  --agent <agent> --worktree --yes` on the next AFK ticket: every stage is a fresh process on that
+  agent's stage model. With extra typed instructions it stays one `vo-harness` session. The board's
+  Pipeline button also passes the chosen agent.
 - **Agent modes.** A new agent starts in one of three modes, as in the VO skills:
   **Human in the loop** (`vo-implement`: builds with you and asks about decisions and doubts, not about each command), **Autónomo**
   (`vo-harness`: pre-authorized for one ticket, stops at ready-for-review, no push/PR/merge) or

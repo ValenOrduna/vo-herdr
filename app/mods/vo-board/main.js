@@ -5,7 +5,7 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, run, theme, setShared, window, checking, watchFolder } from "herdr";
-import { PRESETS, baseName, gitRoot, board, placeOf, enabledAgents, preferredAgent, prefs, modeTask, launchAgentTab } from "./kit.js";
+import { PRESETS, VO_AGENT, baseName, gitRoot, board, placeOf, enabledAgents, preferredAgent, prefs, modeTask, launchAgentTab } from "./kit.js";
 
 const POLL_MS = 30000;
 const ORDER = ["blocked", "in-progress", "todo", "ready-for-review", "done"];
@@ -157,7 +157,7 @@ export default class VoBoard extends View {
         .when(r.status !== "done", (el) => el
           .child(small(`vb-verify-${r.id}`, "Verificar", "vos verify: corre el gate y guarda evidencia", () => this.launchVos(["verify", r.id], `verify · ${r.id}`))))
         .when(r.status !== "done" && r.status !== "ready-for-review", (el) => el
-          .child(small(`vb-pipe-${r.id}`, "Pipeline", "vos pipeline: implement → verify → review sin supervisión", () => this.launchVos(["pipeline", r.id], `pipeline · ${r.id}`)))));
+          .child(small(`vb-pipe-${r.id}`, "Pipeline", `vos pipeline en ${this.agent().name}: implement → verify → review, cada etapa con su modelo`, () => this.launchVos(["pipeline", r.id, ...(VO_AGENT[this.agent()?.key] ? ["--agent", VO_AGENT[this.agent().key]] : [])], `pipeline · ${r.id}`)))));
 
     // Progress: done tickets out of all, the rest drawn in their status color.
     const total = rows.length;

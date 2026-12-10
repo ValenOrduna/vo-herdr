@@ -1,7 +1,7 @@
 // vo-kit: what every VO mod shares (agents, states, shortcuts, VO board access, helpers).
 // Herdr mods cannot import across mod folders, so install.sh copies this file into each
 // mods/vo-*/ folder as ./kit.js. Edit it here, in app/shared/kit.js, never in a mod.
-import { exec, home, appHome, run, shared, setShared, openOverlay, spaces, panes, agents, readTextFile, writeTextFile } from "herdr";
+import { exec, home, appHome, run, shared, setShared, openOverlay, spaces, panes, agents, readTextFile, writeTextFile, notify } from "herdr";
 
 // Every agent VO knows how to launch. Codex runs with --no-daemon: a shared Codex daemon would
 // make later sessions use the first terminal's identity and stop with it. `limits`: the Límites
@@ -161,7 +161,8 @@ export const presetTask = (preset, ticket) => preset.task
 // Agent modes: how much a new agent may do on its own, as in the VO skills.
 //   hitl   → vo-implement: human in the loop; builds with you and asks about decisions and doubts,
 //            not about each command (commands run with the agent's own safety checks).
-//   auto   → vo-harness: works one ticket end to end, pre-authorized, stops at ready-for-review.
+//   auto   → in a VO project, `vos pipeline`: implement → verify → review unattended, each stage a
+//            fresh process on its own model; otherwise vo-harness in one session. Stops at ready-for-review.
 //   review → vo-review: reads the diff and reports; file edits are blocked where the agent allows it.
 // The mode is fixed at launch (the permission flags go on the agent's command line), so a tab
 // keeps the mode it was opened with. `vo.modes` maps tab id → { mode, agent, at }.
@@ -169,7 +170,7 @@ export const MODES = [
   { key: "hitl", label: "Human in the loop", tag: "HITL", color: "#2F9E6E", skill: "vo-implement",
     hint: "Construye con vos: te pregunta lo que no entiende y las decisiones, no cada comando." },
   { key: "auto", label: "Autónomo", tag: "Auto", color: "#8B5CF6", skill: "vo-harness",
-    hint: "Trabaja solo de punta a punta y frena en «para revisar»: sin push, PR ni merge." },
+    hint: "Trabaja solo de punta a punta, cada etapa con su modelo, y frena en «para revisar»: sin push, PR ni merge." },
   { key: "review", label: "Review", tag: "Review", color: "#0EA5E9", skill: "vo-review",
     hint: "Revisa el diff en Spec, Standards y Safety. Solo lee: no edita archivos." },
 ];
@@ -198,6 +199,33 @@ export const MODE_ARGS = {
   },
 };
 export const modeArgv = (agent, mode) => (agent?.argv ? [...agent.argv, ...(MODE_ARGS[agent.key]?.[mode] ?? [])] : null);
+
+// Stage models: each mode starts on the model vo-skills sets for its stage and agent
+// (`vo config models`): Human in the loop and Autónomo build (implement), Review reviews. So Claude
+// builds on Sonnet and reviews on Opus, and Codex and Antigravity likewise with their own models.
+// Read from `vos config models list --json` in the project folder, so project overrides win.
+// Without vos, or when it fails, the agent starts on its own default model.
+export const MODE_STAGE = { hitl: "implement", auto: "implement", review: "review" };
+export const VO_AGENT = { claude: "claude", codex: "codex", agy: "antigravity" };
+export function stageModel(table, agentKey, mode) {
+  const stage = MODE_STAGE[mode];
+  const model = (table?.stages ?? []).find((s) => s.stage === stage)?.models?.[VO_AGENT[agentKey]]?.model;
+  return typeof model === "string" && model && model !== "inherit" ? model : null;
+}
+const MODEL_TTL_MS = 60000;
+const modelTables = new Map(); // folder → { at, table }
+async function modelTable(folder) {
+  const hit = modelTables.get(folder);
+  if (hit && Date.now() - hit.at < MODEL_TTL_MS) return hit.table;
+  let table = null;
+  try { table = JSON.parse(await vos(["config", "models", "list", "--json"], folder || undefined, 8000)); } catch { table = null; }
+  modelTables.set(folder, { at: Date.now(), table });
+  return table;
+}
+export async function modeModel(agentKey, mode, folder) {
+  if (!MODE_STAGE[mode] || !VO_AGENT[agentKey] || !prefs().workflow) return null;
+  return stageModel(await modelTable(folder || ""), agentKey, mode);
+}
 
 // What a Human in the loop agent asks the person, and what it does not.
 export const HITL_RULES = "Human in the loop: do not ask me to approve commands or file edits; run them yourself. "
@@ -246,9 +274,14 @@ export const tabMode = (tabId) => modeByKey(tabModes()[tabId]?.mode);
  * ({ name, folder }). Records the new tab's mode; when the tab is not there yet, leaves a
  * pending claim that resolveModes() settles (the sidebar calls it on its timer).
  */
-export function launchAgentTab({ agent, mode, task, space, folder, name, newSpace }) {
+export async function launchAgentTab({ agent, mode, task, space, folder, name, newSpace, argv: fixed = null }) {
+  let argv = fixed ?? (mode ? modeArgv(agent, mode) : agent.argv);
+  if (!fixed && argv && mode) {
+    const where = folder || newSpace?.folder || placeOf(spaces().find((s) => s.id === space), panes());
+    const model = await modeModel(agent.key, mode, where);
+    if (model) argv = [...argv, "--model", model];
+  }
   const before = [...tabIds()];
-  const argv = mode ? modeArgv(agent, mode) : agent.argv;
   const launch = argv ? { argv, ...(task ? { task } : {}) } : {};
   if (newSpace) run("space.new", { name: newSpace.name, folder: newSpace.folder, tab: agent.name, ...launch });
   else run("tab.new", { space, folder: folder || undefined, ...(name ? { name } : {}), ...launch });
@@ -256,6 +289,28 @@ export function launchAgentTab({ agent, mode, task, space, folder, name, newSpac
   const pending = Array.isArray(shared(PENDING_KEY)) ? shared(PENDING_KEY) : [];
   setShared(PENDING_KEY, [...pending, { before, space: newSpace ? null : space ?? null, mode, agent: agent.key, at: Date.now() }]);
   resolveModes();
+}
+
+/**
+ * Autónomo in a VO project: a tab running `vos pipeline <ticket> --agent <agent>`, so every stage
+ * is a fresh process on this agent's model for it (Claude: Sonnet implements, Opus reviews).
+ * Choosing Autónomo is the human approval, so it passes --yes; --worktree keeps the work on its
+ * own branch. Without a ticket it takes the next AFK one. Problems show as a notification.
+ */
+export async function launchPipelineTab({ agent, ticket, space, folder, newSpace }) {
+  const warn = (title) => notify({ title, level: "warning", timeout: 6000 });
+  const voAgent = VO_AGENT[agent?.key];
+  if (!voAgent) return warn("El pipeline necesita Claude, Codex o Antigravity.");
+  let id = ticket;
+  if (!id) {
+    let next = null;
+    try { next = JSON.parse(await vos(["next", "--afk", "--json"], folder || newSpace?.folder || undefined)); }
+    catch (e) { return warn(`No pude leer el próximo ticket: ${String(e?.message ?? e).slice(0, 120)}`); }
+    id = next?.id;
+    if (!id) return warn(`Sin ticket para el pipeline: ${next?.reason ?? "no hay tickets AFK"}.`);
+  }
+  const argv = ["vos", "pipeline", id, "--agent", voAgent, "--worktree", "--yes"];
+  await launchAgentTab({ agent, mode: "auto", argv, space, folder, newSpace, name: `${agent.name} · pipeline ${id}` });
 }
 
 /** Gives each pending claim the newest tab that appeared after it (in its space, if it named one). */
