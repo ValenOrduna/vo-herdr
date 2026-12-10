@@ -8,28 +8,32 @@
 #   ./uninstall.sh --list        list backups
 set -euo pipefail
 
+case "${VO_LANG:-${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}}" in es*|ES*) ES=1 ;; *) ES=0 ;; esac
+m() { if [ "$ES" = 1 ]; then printf '%s' "$1"; else printf '%s' "$2"; fi; }
+
 APP_HOME="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
 ROOT="$APP_HOME/.vo-herdr-backups"
-[ -d "$ROOT" ] || { echo "No vo-herdr backups in ${ROOT/#$HOME/~}: nothing to restore."; exit 1; }
+[ -d "$ROOT" ] || { echo "$(m "No hay backups de vo-herdr en" "No vo-herdr backups in") ${ROOT/#$HOME/~}: $(m "nada para restaurar." "nothing to restore.")"; exit 1; }
 if [ "${1:-}" = "--list" ]; then ls -1 "$ROOT"; exit 0; fi
 STAMP="${1:-$(ls -1 "$ROOT" | sort | head -n 1)}"
 BACKUP="$ROOT/$STAMP"
-[ -d "$BACKUP" ] || { echo "No backup named $STAMP (see --list)."; exit 1; }
+[ -d "$BACKUP" ] || { echo "$(m "No hay un backup llamado" "No backup named") $STAMP ($(m mirá see) --list)."; exit 1; }
 
 HERDR_APP="$(command -v herdr-app || echo "$HOME/.local/bin/herdr-app")"
-if [ -x "$HERDR_APP" ] && "$HERDR_APP" status >/dev/null 2>&1; then
-  "$HERDR_APP" "do" layout.switch --name main >/dev/null && echo "✓ back to the main layout"
+# Test mode (VO_SANDBOX=1) leaves the Herdr you have open alone.
+if [ "${VO_SANDBOX:-0}" != 1 ] && [ -x "$HERDR_APP" ] && "$HERDR_APP" status >/dev/null 2>&1; then
+  "$HERDR_APP" "do" layout.switch --name main >/dev/null && echo "✓ $(m "de vuelta al layout main" "back to the main layout")"
 fi
 
 # Files that existed before come back; files the install created go away.
 for f in keys.json programs.json settings.json AGENTS.local.md vo.json layouts/vo.json; do
-  if [ -e "$BACKUP/$f" ]; then cp "$BACKUP/$f" "$APP_HOME/$f"; echo "✓ restored $f"
-  elif [ -e "$APP_HOME/$f" ]; then rm -f "$APP_HOME/$f"; echo "✓ removed $f"; fi
+  if [ -e "$BACKUP/$f" ]; then cp "$BACKUP/$f" "$APP_HOME/$f"; echo "✓ $(m restaurado restored) $f"
+  elif [ -e "$APP_HOME/$f" ]; then rm -f "$APP_HOME/$f"; echo "✓ $(m borrado removed) $f"; fi
 done
-if [ -e "$BACKUP/tui-config.toml" ]; then cp "$BACKUP/tui-config.toml" "$HOME/.config/herdr/config.toml"; echo "✓ restored herdr config.toml"; fi
+if [ -e "$BACKUP/tui-config.toml" ]; then cp "$BACKUP/tui-config.toml" "$HOME/.config/herdr/config.toml"; echo "✓ $(m restaurado restored) herdr config.toml"; fi
 
 # Context hooks: take out only vo-herdr's entries (your other hooks stay), then the script and its state.
-python3 - <<'VOCTX' || true
+VO_ES="$ES" python3 - <<'VOCTX' || true
 import json, os
 for path in [os.path.expanduser("~/.claude/settings.json"), os.path.expanduser("~/.codex/hooks.json")]:
     try:
@@ -45,7 +49,7 @@ for path in [os.path.expanduser("~/.claude/settings.json"), os.path.expanduser("
     if json.dumps(hooks) != before:
         with open(path + ".tmp", "w") as f: json.dump(data, f, indent=2, ensure_ascii=False); f.write("\n")
         os.replace(path + ".tmp", path)
-        print("✓ removed vo-herdr context hooks from " + path)
+        print(("✓ quité los hooks de contexto de vo-herdr de " if os.environ.get("VO_ES") == "1" else "✓ removed vo-herdr context hooks from ") + path)
 VOCTX
 rm -f "$APP_HOME/vo-context.py"
 rm -rf "$HOME/.local/state/vo-herdr/context"
@@ -55,6 +59,6 @@ for mod in "$APP_HOME"/mods/vo-*; do
   [ -d "$mod" ] || continue
   name="$(basename "$mod")"
   rm -rf "$mod"
-  if [ -d "$BACKUP/mods/$name" ]; then cp -R "$BACKUP/mods/$name" "$APP_HOME/mods/$name"; echo "✓ restored mods/$name"; else echo "✓ removed mods/$name"; fi
+  if [ -d "$BACKUP/mods/$name" ]; then cp -R "$BACKUP/mods/$name" "$APP_HOME/mods/$name"; echo "✓ $(m restaurado restored) mods/$name"; else echo "✓ $(m borrado removed) mods/$name"; fi
 done
-echo "Done. Backups are kept in ${ROOT/#$HOME/~}."
+echo "$(m "Listo. Los backups quedan en" "Done. Backups are kept in") ${ROOT/#$HOME/~}."
