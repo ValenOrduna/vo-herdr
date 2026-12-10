@@ -5,7 +5,7 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, run, theme, setShared, window, checking, watchFolder } from "herdr";
-import { PRESETS, presetTask, baseName, gitRoot, board, placeOf, enabledAgents, preferredAgent, prefs, modeTask, launchAgentTab } from "./kit.js";
+import { PRESETS, baseName, gitRoot, board, placeOf, enabledAgents, preferredAgent, prefs, modeTask, launchAgentTab } from "./kit.js";
 
 const POLL_MS = 30000;
 const ORDER = ["blocked", "in-progress", "todo", "ready-for-review", "done"];
@@ -80,7 +80,7 @@ export default class VoBoard extends View {
   launchAgent(presetKey, ticket) {
     const preset = PRESETS.find((p) => p.key === presetKey);
     const mode = presetKey === "review" ? "review" : "hitl";
-    const { task } = mode === "review" ? modeTask("review", { ticket, vo: true }) : { task: presetTask(preset, ticket) };
+    const { task } = mode === "review" ? modeTask("review", { ticket, vo: true }) : modeTask("hitl", { preset, ticket });
     launchAgentTab({ agent: this.agent(), mode, task, space: this.space()?.id, folder: this.root ?? undefined });
   }
 

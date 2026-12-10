@@ -3,11 +3,16 @@
 ## Unreleased
 
 - **Agent modes.** A new agent starts in one of three modes, as in the VO skills:
-  **Human in the loop** (`vo-implement`: builds with you, normal approvals), **Autónomo**
+  **Human in the loop** (`vo-implement`: builds with you and asks about decisions and doubts, not about each command), **Autónomo**
   (`vo-harness`: pre-authorized for one ticket, stops at ready-for-review, no push/PR/merge) or
   **Review** (`vo-review`: reads the diff and reports). The mode sets the permission flags
   (Claude `--permission-mode`, Review also denies Edit/Write; Codex `--sandbox` and
   `--ask-for-approval`; Antigravity `--mode`) and the first message. ⌥1–3 picks it in the dialog.
+- **Human in the loop asks questions, not approvals.** HITL agents launch with the same
+  unattended flags as Autónomo (Claude `--permission-mode auto`, Codex `--ask-for-approval never`,
+  Antigravity `--mode auto`), and their first message tells them to ask one question at a time
+  about unclear requirements and real decisions, and to stop before credentials, production,
+  push or destructive actions.
 - **Modes in the sidebar.** Each agent shows its mode tag (HITL, Auto, Review); every project card
   and the Agentes section count agents per mode. Board actions open in their mode (Revisar →
   Review, Implementar → HITL, Pipeline → Autónomo). `scripts/check.mjs` checks every mode flag

@@ -159,14 +159,15 @@ export const presetTask = (preset, ticket) => preset.task
 
 // ---------------------------------------------------------------------------------------------
 // Agent modes: how much a new agent may do on its own, as in the VO skills.
-//   hitl   → vo-implement: human in the loop; builds with you, asks before acting (normal approvals).
+//   hitl   → vo-implement: human in the loop; builds with you and asks about decisions and doubts,
+//            not about each command (commands run with the agent's own safety checks).
 //   auto   → vo-harness: works one ticket end to end, pre-authorized, stops at ready-for-review.
 //   review → vo-review: reads the diff and reports; file edits are blocked where the agent allows it.
 // The mode is fixed at launch (the permission flags go on the agent's command line), so a tab
 // keeps the mode it was opened with. `vo.modes` maps tab id → { mode, agent, at }.
 export const MODES = [
   { key: "hitl", label: "Human in the loop", tag: "HITL", color: "#2F9E6E", skill: "vo-implement",
-    hint: "Construye con vos: te consulta las decisiones y pide permiso antes de actuar." },
+    hint: "Construye con vos: te pregunta lo que no entiende y las decisiones, no cada comando." },
   { key: "auto", label: "Autónomo", tag: "Auto", color: "#8B5CF6", skill: "vo-harness",
     hint: "Trabaja solo de punta a punta y frena en «para revisar»: sin push, PR ni merge." },
   { key: "review", label: "Review", tag: "Review", color: "#0EA5E9", skill: "vo-review",
@@ -176,25 +177,33 @@ export const modeByKey = (key) => MODES.find((m) => m.key === key) ?? null;
 
 // Permission flags per agent and mode. Claude: --permission-mode (auto runs without asking, with
 // its safety checks); review also denies the editing tools. Codex: sandbox + approval policy.
+// HITL uses the same unattended flags as auto: the human is in the loop for questions and
+// decisions (HITL_RULES in the first message), not for approving each command.
 // Antigravity: --mode. An agent missing here launches without flags in every mode.
 export const MODE_ARGS = {
   claude: {
-    hitl: ["--permission-mode", "manual"],
+    hitl: ["--permission-mode", "auto"],
     auto: ["--permission-mode", "auto"],
     review: ["--permission-mode", "auto", "--disallowed-tools", "Edit Write NotebookEdit"],
   },
   codex: {
-    hitl: ["--sandbox", "workspace-write", "--ask-for-approval", "on-request"],
+    hitl: ["--sandbox", "workspace-write", "--ask-for-approval", "never"],
     auto: ["--sandbox", "workspace-write", "--ask-for-approval", "never"],
     review: ["--sandbox", "read-only", "--ask-for-approval", "never"],
   },
   agy: {
-    hitl: [],
+    hitl: ["--mode", "auto"],
     auto: ["--mode", "auto"],
     review: ["--mode", "plan"],
   },
 };
 export const modeArgv = (agent, mode) => (agent?.argv ? [...agent.argv, ...(MODE_ARGS[agent.key]?.[mode] ?? [])] : null);
+
+// What a Human in the loop agent asks the person, and what it does not.
+export const HITL_RULES = "Human in the loop: do not ask me to approve commands or file edits; run them yourself. "
+  + "Ask me, one question at a time, when something is unclear, when a requirement is ambiguous, "
+  + "or when a decision has real tradeoffs (design, scope, naming, behavior). "
+  + "Stop and ask before credentials, production actions, pushing, or anything destructive or hard to undo.";
 
 /**
  * The first message for an agent in a mode, or { error } when the mode cannot start.
@@ -218,8 +227,8 @@ export function modeTask(mode, { typed = "", preset = null, ticket = null, vo = 
       : "Review the current git diff on three separate axes: Spec, Standards and Safety. Cite file and line for every finding.";
     return { task: `${base} This session is read-only: report findings, do not edit files.${typed ? `\nFocus: ${typed}` : ""}` };
   }
-  if (typed) return { task: typed };
-  return { task: preset?.task ? presetTask(preset, ticket) : undefined };
+  const base = typed || (preset?.task ? presetTask(preset, ticket) : "");
+  return { task: base ? `${base}\n${HITL_RULES}` : undefined };
 }
 
 // Tab ids per space, to find the tab a command just opened.
