@@ -22,7 +22,7 @@ if [ -x "$HERDR_APP" ] && "$HERDR_APP" status >/dev/null 2>&1; then
 fi
 
 # Files that existed before come back; files the install created go away.
-for f in keys.json programs.json settings.json AGENTS.local.md layouts/vo.json; do
+for f in keys.json programs.json settings.json AGENTS.local.md vo.json layouts/vo.json; do
   if [ -e "$BACKUP/$f" ]; then cp "$BACKUP/$f" "$APP_HOME/$f"; echo "✓ restored $f"
   elif [ -e "$APP_HOME/$f" ]; then rm -f "$APP_HOME/$f"; echo "✓ removed $f"; fi
 done

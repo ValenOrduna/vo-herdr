@@ -51,6 +51,12 @@
       "words": "shortcuts keys atajos teclado help guide guía ayuda"
     },
     {
+      "title": "VO: Ajustes (agentes y paneles)",
+      "command": "vo-tabs.settings",
+      "group": "VO",
+      "words": "settings ajustes preferencias agents agentes claude codex antigravity panels paneles configurar"
+    },
+    {
       "title": "VO: Ocultar proyecto de la barra",
       "command": "vo-tabs.hide-project",
       "group": "VO",

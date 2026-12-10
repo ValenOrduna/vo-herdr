@@ -8,6 +8,7 @@
     "cmd-shift-p": "app.palette",
     "cmd-p": "mod.open:picker",
     "cmd-/": "vo-tabs.shortcuts",
+    "cmd-alt-,": "vo-tabs.settings",
     "cmd-shift-/": "app.help",
 
     "cmd-n": "vo-tabs.agent",

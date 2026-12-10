@@ -6,7 +6,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { run, props, closeOverlay, openOverlay, theme, spaces, panes, agents, exec } from "herdr";
-import { DIALOG, placeOf, setHidden, confirmRemoveProject, closeTerminal } from "./kit.js";
+import { DIALOG, placeOf, setHidden, confirmRemoveProject, closeTerminal, prefs } from "./kit.js";
 
 const ICON = (name) => `mods/workspace-chrome/${name}.svg`;
 
@@ -19,9 +19,10 @@ function projectItems(space) {
   return [
     { label: "Nuevo agente aquí", keys: "⌘N", icon: "plus", act: () => { show(); dialog("vo-proyecto", "agente")(); } },
     { label: "Nueva rama (worktree)", keys: "⌘⇧B", icon: "git-branch", act: () => { show(); dialog("vo-branch", "rama")(); } },
-    { label: "Abrir tablero VO", keys: "⌘⇧V", icon: "layers", act: () => {
+    // The board only for people who use the VO workflow (Ajustes de VO).
+    ...(prefs().workflow ? [{ label: "Abrir tablero VO", keys: "⌘⇧V", icon: "layers", act: () => {
       show(); run("layout.select", { stack: "panel-body", child: "vo" }); run("layout.show", { id: "panel" });
-    } },
+    } }] : []),
     { label: "Abrir en Finder", icon: "folder", act: () => { exec("open", [placeOf(space, panes())]).catch(() => {}); } },
     { label: "Renombrar", keys: "⌘⇧R", icon: "square-pen", act: () => run("space.rename", { id: space.id }) },
     { divider: true },

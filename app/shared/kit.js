@@ -1,17 +1,86 @@
 // vo-kit: what every VO mod shares (agents, states, shortcuts, VO board access, helpers).
 // Herdr mods cannot import across mod folders, so install.sh copies this file into each
 // mods/vo-*/ folder as ./kit.js. Edit it here, in app/shared/kit.js, never in a mod.
-import { exec, home, run, shared, setShared, openOverlay, spaces, panes, agents } from "herdr";
+import { exec, home, appHome, run, shared, setShared, openOverlay, spaces, panes, agents, readTextFile, writeTextFile } from "herdr";
 
-// The agents VO launches. Codex runs with --no-daemon: a shared Codex daemon would make
-// later sessions use the first terminal's identity and stop with it.
+// Every agent VO knows how to launch. Codex runs with --no-daemon: a shared Codex daemon would
+// make later sessions use the first terminal's identity and stop with it. `limits`: the Límites
+// panel has usage windows for it. `usage`: its key in ccusage's per-agent cost.
 export const AGENTS = [
-  { key: "claude", name: "Claude", color: "#D97757", argv: ["claude"] },
-  { key: "codex", name: "Codex", color: "#10A37F", argv: ["codex", "--no-daemon"] },
-  { key: "agy", name: "Antigravity", color: "#4285F4", argv: ["agy"] },
+  { key: "claude", name: "Claude", color: "#D97757", argv: ["claude"], limits: true, usage: "claude" },
+  { key: "codex", name: "Codex", color: "#10A37F", argv: ["codex", "--no-daemon"], limits: true, usage: "codex" },
+  { key: "agy", name: "Antigravity", color: "#4285F4", argv: ["agy"], limits: false, usage: "antigravity" },
 ];
 export const SHELL = { key: "shell", name: "Terminal", color: "#8A8D93", argv: null };
-export const agentByKey = (key) => AGENTS.find((a) => a.key === key) ?? AGENTS[0];
+
+// ---------------------------------------------------------------------------------------------
+// Preferences: which agents this person uses and which VO parts they want. The file
+// `<appHome>/vo.json` is the source of truth (the installer writes it, people may edit it,
+// the ⌥⌘, dialog saves it); `shared("vo.prefs")` is its live copy every mod reads.
+//   { "agents": ["claude"], "workflow": true, "usage": true }
+export const PREFS_KEY = "vo.prefs";
+const PREFS_SEED = "vo.prefs.file"; // the file text last applied, so a hand edit is picked up once
+export const prefsPath = () => `${appHome()}/vo.json`;
+
+export function normalizePrefs(v) {
+  const keys = Array.isArray(v?.agents) ? v.agents.filter((k) => AGENTS.some((a) => a.key === k)) : null;
+  return {
+    agents: keys && keys.length ? [...new Set(keys)] : null, // null: every agent
+    workflow: v?.workflow !== false, // VO board, presets, ⌥⌘N, board chips (needs vo-skills)
+    usage: v?.usage !== false,       // Límites panel
+  };
+}
+export const prefs = () => normalizePrefs(shared(PREFS_KEY));
+
+// The agents this person uses, in AGENTS order. Never empty.
+export function enabledAgents() {
+  const keys = prefs().agents;
+  const list = keys ? AGENTS.filter((a) => keys.includes(a.key)) : AGENTS;
+  return list.length ? list : [AGENTS[0]];
+}
+// A known key among the enabled agents, else the first enabled one: a disabled agent never launches.
+export const agentByKey = (key) => enabledAgents().find((a) => a.key === key) ?? enabledAgents()[0];
+// The agent for the board's actions and "¿Qué sigo?".
+export const preferredAgent = () => agentByKey(shared("vo.agent"));
+// Límites makes sense only with an agent that has usage windows.
+export const usageOn = () => prefs().usage && enabledAgents().some((a) => a.limits);
+
+const prefsText = (p) => `${JSON.stringify({ agents: p.agents ?? AGENTS.map((a) => a.key), workflow: p.workflow, usage: p.usage }, null, 2)}\n`;
+
+// Saves preferences: live at once, then to vo.json (a failed write keeps the live copy).
+export async function savePrefs(patch) {
+  const next = normalizePrefs({ ...prefs(), ...patch });
+  setShared(PREFS_KEY, next);
+  const text = prefsText(next);
+  setShared(PREFS_SEED, text);
+  try {
+    const current = await readTextFile(prefsPath());
+    if (current !== text) await writeTextFile(prefsPath(), text, current);
+  } catch {}
+  return next;
+}
+
+// Is a program on this person's PATH? (exec runs with their real environment.)
+export async function installed(bin) {
+  try { return (await exec("/bin/sh", ["-c", `command -v ${bin}`], { timeout: 5000 })).code === 0; }
+  catch { return false; }
+}
+
+// Startup: apply vo.json when it changed since last time; with no file and no saved choice,
+// enable only the agents installed here, so nobody sees buttons for tools they don't have.
+export async function loadPrefs() {
+  let text = null;
+  try { text = await readTextFile(prefsPath()); } catch {}
+  if (text != null) {
+    if (text === shared(PREFS_SEED)) return;
+    try { setShared(PREFS_KEY, normalizePrefs(JSON.parse(text))); setShared(PREFS_SEED, text); } catch {}
+    return;
+  }
+  if (shared(PREFS_KEY)) { await savePrefs({}); return; }
+  const found = [];
+  for (const a of AGENTS) if (await installed(a.argv[0])) found.push(a.key);
+  await savePrefs({ agents: found.length ? found : null, workflow: await installed("vos") });
+}
 
 // How a running terminal is recognized, for icons and names.
 export const KINDS = [
@@ -43,6 +112,7 @@ export const DIALOG = {
   rama: { width: 500, height: 430 },
   confirm: { width: 460, height: 250 },
   guide: { width: 820, height: 680 },
+  ajustes: { width: 520, height: 520 },
 };
 
 // Workflow presets: the first message an agent gets. {ticket} is filled in when known.
@@ -102,7 +172,8 @@ export const SHORTCUTS = [
     ["cmd-w", "⌘W", "Cerrar pestaña"],
     ["cmd-/", "⌘/", "Guía y atajos de VO"],
     ["cmd-shift-/", "⌘?", "Ayuda de Herdr"],
-    ["cmd-,", "⌘,", "Ajustes"],
+    ["cmd-alt-,", "⌥⌘,", "Ajustes de VO: agentes y paneles"],
+    ["cmd-,", "⌘,", "Ajustes de Herdr"],
   ] },
   { group: "Terminal", items: [
     ["cmd-k", "⌘K", "Limpiar la pantalla"],
@@ -211,7 +282,8 @@ export function terminalName(p, kind = kindOf(p)) {
 
 // Context menu for a project row or a terminal/agent row (mods/vo-menu).
 export function openMenu(kind, target) {
-  const height = kind === "project" ? 372 : 236;
+  // The project menu loses its board item when the VO workflow is off.
+  const height = kind === "project" ? (prefs().workflow ? 372 : 342) : 236;
   openOverlay({ mod: "vo-menu", kind: "popup", at: "pointer", width: 250, height, props: { kind, target } });
 }
 
@@ -281,5 +353,5 @@ export const GUIDE = [
   ["Barra lateral · Proyectos", "Cada tarjeta es un proyecto (una carpeta); la del borde amarillo es la que estás viendo. Adentro: sus agentes y sus terminales, por separado. Flecha: plegar. Clic derecho o ⋯: acciones (agente, rama, tablero, ocultar, quitar de Herdr)."],
   ["Barra lateral · Agentes", "Todos los agentes vivos, primero los que te esperan. Pasá el mouse para fijar o cerrar. ⌘J va al que más espera."],
   ["Pestañas (arriba)", "Las terminales del proyecto activo. El punto rojo te espera, el verde terminó, el círculo trabaja. Clic del medio o × cierra."],
-  ["Paneles (arriba a la derecha)", "VO: tickets y gate del proyecto (⌘⇧V). Límites: uso de Claude y Codex (⌘⇧U). Archivos (⌘⇧E). Cambios de git (⌘⇧G)."],
+  ["Paneles (arriba a la derecha)", "VO: tickets y gate del proyecto (⌘⇧V). Límites: uso de Claude y Codex (⌘⇧U). Archivos (⌘⇧E). Cambios de git (⌘⇧G). ¿Usás sólo un agente o no usás VO? ⌥⌘, elige qué se muestra."],
 ];

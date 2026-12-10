@@ -12,7 +12,7 @@ import { v_flex, h_flex, ScrollHandle, InputState, Input } from "gpui-base";
 import { agents, spaces, panes, machines, run, openOverlay, exec, theme, shared, setAgentOrder, checking, window } from "herdr";
 import {
   STATE, DIALOG, kindOf, iconPath, rank, ago, board, placeOf, readHidden, writeHidden, setHidden,
-  terminalName, openMenu, closeTerminal,
+  terminalName, openMenu, closeTerminal, prefs,
 } from "./kit.js";
 
 const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
@@ -109,7 +109,8 @@ export default class VoProyectos extends View {
     const ps = panes();
     const tops = new Set(spaces().filter((s) => !s.machine && !hidden.spaces.has(s.id))
       .map((s) => this.git[firstPlace(s, ps)]?.top).filter(Boolean));
-    const withBoards = this.round++ % VO_EVERY === 0;
+    // Without the VO workflow (Ajustes de VO) the sidebar never runs vos.
+    const withBoards = this.round++ % VO_EVERY === 0 && prefs().workflow;
     cx.spawn(async (cx) => {
       for (const top of tops) {
         try {
@@ -367,7 +368,7 @@ export default class VoProyectos extends View {
     const fill = color.startsWith("#") ? color : (MARK[color] ?? t[color] ?? t.dim);
     const branch = s.branch ?? "";
     const dirty = g ? this.dirty[g.top] ?? 0 : 0;
-    const vo = g ? this.boards[g.top] : null;
+    const vo = g && prefs().workflow ? this.boards[g.top] : null;
     const id = `space-${s.id}`;
     const hovered = this.hover === id;
     const mine = live.filter((a) => a.space === s.id);

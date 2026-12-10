@@ -76,6 +76,20 @@ for (const [key, action] of Object.entries(keys.global ?? {})) {
 }
 ok(`${listed.size} listed shortcuts, ${handled.size} router commands`);
 
+console.log("Agents");
+// install.sh --agents and vo.json accept exactly the agents kit.js can launch.
+const kitAgents = [...kit.slice(kit.indexOf("export const AGENTS"), kit.indexOf("];", kit.indexOf("export const AGENTS")))
+  .matchAll(/key: "([^"]+)"/g)].map((m) => m[1]);
+const known = (readFileSync(join(ROOT, "install.sh"), "utf8").match(/^KNOWN_AGENTS="([^"]*)"/m)?.[1] ?? "").split(/\s+/).filter(Boolean);
+if (kitAgents.join(" ") !== known.join(" ")) fail(`install.sh KNOWN_AGENTS (${known.join(" ")}) differs from kit.js AGENTS (${kitAgents.join(" ")})`);
+for (const m of mods) {
+  const src = readFileSync(join(MODS, m, "main.js"), "utf8");
+  for (const [, name] of src.matchAll(/DIALOG\.([a-z]+)/g)) {
+    if (!new RegExp(`^\\s+${name}: \\{`, "m").test(kit)) fail(`${m}: DIALOG.${name} is not defined in kit.js`);
+  }
+}
+ok(`agents ${kitAgents.join(", ")} match install.sh; dialog sizes defined`);
+
 console.log("Layout");
 const layout = json(join(APP, "layouts", "vo.json"));
 const used = new Set();

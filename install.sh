@@ -7,6 +7,10 @@
 #   ./install.sh --keep-keys     leave your keys.json alone
 #   ./install.sh --no-integrations   do not install Herdr's agent status hooks
 #   ./install.sh --worktrees DIR     where new worktrees go (default: keep yours, else ~/Desktop/worktrees)
+#   ./install.sh --agents claude     the agents you use: claude, codex, agy (default: the installed ones)
+#   ./install.sh --no-vo             hide the VO workflow (board, presets) if you don't use vo-skills
+#   ./install.sh --no-usage          hide the Límites panel
+# Later changes: ⌥⌘, in Herdr (Ajustes de VO), or edit ~/.config/herdr-app/vo.json.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -14,7 +18,8 @@ APP_HOME="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
 TUI_CONFIG="$HOME/.config/herdr/config.toml"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 BACKUP="$APP_HOME/.vo-herdr-backups/$STAMP"
-DRY=0 KEEP_KEYS=0 INTEGRATIONS=1 WORKTREES=""
+DRY=0 KEEP_KEYS=0 INTEGRATIONS=1 WORKTREES="" AGENTS="" WORKFLOW="" USAGE=""
+KNOWN_AGENTS="claude codex agy"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -22,7 +27,10 @@ while [ $# -gt 0 ]; do
     --keep-keys) KEEP_KEYS=1 ;;
     --no-integrations) INTEGRATIONS=0 ;;
     --worktrees) WORKTREES="${2:?--worktrees needs a folder}"; shift ;;
-    -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
+    --agents) AGENTS="$(printf '%s' "${2:?--agents needs a list, e.g. claude,codex}" | tr ',' ' ')"; shift ;;
+    --no-vo) WORKFLOW=false ;;
+    --no-usage) USAGE=false ;;
+    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   shift
@@ -51,6 +59,15 @@ say "  ✓ herdr-app $("$HERDR_APP" --version 2>/dev/null | awk '{print $2}') at
 for tool in vos ccusage; do
   if find_bin "$tool" >/dev/null; then say "  ✓ $tool"; else say "  · $tool not found (optional: $( [ $tool = vos ] && echo 'VO board needs vo-skills' || echo 'Límites shows cost with ccusage'))"; fi
 done
+# The agents this person uses: --agents, else every known agent installed here.
+for a in $AGENTS; do
+  case " $KNOWN_AGENTS " in *" $a "*) ;; *) say "  ✗ unknown agent '$a' (use: ${KNOWN_AGENTS// /, })"; exit 2 ;; esac
+done
+DETECTED=""
+for a in $KNOWN_AGENTS; do if find_bin "$a" >/dev/null; then DETECTED="$DETECTED $a"; fi; done
+DETECTED="${DETECTED# }"
+say "  ✓ agents found: ${DETECTED:-none}"
+HAS_VOS=false; if find_bin vos >/dev/null; then HAS_VOS=true; fi
 
 step "2/8 Stage and check the mods"
 STAGE="$(mktemp -d)"
@@ -70,14 +87,14 @@ done
 step "3/8 Back up what will change → ${BACKUP/#$HOME/~}"
 if [ "$DRY" = 0 ]; then
   mkdir -p "$BACKUP/mods" "$BACKUP/layouts"
-  for f in keys.json programs.json settings.json AGENTS.local.md layouts/vo.json; do
+  for f in keys.json programs.json settings.json AGENTS.local.md vo.json layouts/vo.json; do
     if [ -e "$APP_HOME/$f" ]; then cp "$APP_HOME/$f" "$BACKUP/$f"; fi
   done
   for mod in "$APP_HOME"/mods/vo-*; do if [ -d "$mod" ]; then cp -R "$mod" "$BACKUP/mods/"; fi; done
   if [ -e "$TUI_CONFIG" ]; then cp "$TUI_CONFIG" "$BACKUP/tui-config.toml"; fi
   say "  ✓ saved"
 else
-  say "  would back up keys, programs, settings, AGENTS.local.md, layouts/vo.json and mods/vo-*"
+  say "  would back up keys, programs, settings, vo.json, AGENTS.local.md, layouts/vo.json and mods/vo-*"
 fi
 
 step "4/8 Mods and layout"
@@ -106,7 +123,8 @@ else
   run cp "$REPO/app/keys.json" "$APP_HOME/keys.json"
   say "  ✓ keys.json (macOS shortcuts; ⌘/ shows them all)"
 fi
-[ "$DRY" = 1 ] || VO_REPO="$REPO" VO_APP="$APP_HOME" VO_WT="$WORKTREES" VO_TUI="$TUI_CONFIG" python3 - <<'PY'
+[ "$DRY" = 1 ] || VO_REPO="$REPO" VO_APP="$APP_HOME" VO_WT="$WORKTREES" VO_TUI="$TUI_CONFIG" \
+  VO_AGENTS="$AGENTS" VO_DETECTED="$DETECTED" VO_WORKFLOW="$WORKFLOW" VO_HAS_VOS="$HAS_VOS" VO_USAGE="$USAGE" python3 - <<'PY'
 import json, os, re
 
 repo, app, wt, tui = os.environ["VO_REPO"], os.environ["VO_APP"], os.environ["VO_WT"], os.environ["VO_TUI"]
@@ -135,6 +153,21 @@ settings.setdefault("worktrees", {})["directory"] = directory
 save(f"{app}/settings.json", settings)
 print(f"  ✓ settings.json worktrees → {directory}")
 
+# vo.json: the agents and VO parts this person uses. An existing file is theirs (⌥⌘, edits it):
+# only flags given now change it. A new one starts from the agents installed here.
+prefs_path = f"{app}/vo.json"
+existing = load(prefs_path, None)
+prefs = existing if isinstance(existing, dict) else {}
+chosen = os.environ["VO_AGENTS"].split() or (None if existing else os.environ["VO_DETECTED"].split())
+if chosen: prefs["agents"] = chosen
+prefs.setdefault("agents", ["claude", "codex", "agy"])
+if os.environ["VO_USAGE"] == "false": prefs["usage"] = False
+prefs.setdefault("usage", True)
+if os.environ["VO_WORKFLOW"] == "false": prefs["workflow"] = False
+prefs.setdefault("workflow", os.environ["VO_HAS_VOS"] == "true")
+save(prefs_path, prefs)
+print(f"  ✓ vo.json agents → {', '.join(prefs['agents'])} · VO workflow {'on' if prefs['workflow'] else 'off'} · Límites {'on' if prefs['usage'] else 'off'} (⌥⌘, changes it)")
+
 # AGENTS.local.md: one managed block, the person's own notes stay.
 start, end = "<!-- vo-herdr:start -->", "<!-- vo-herdr:end -->"
 block = open(f"{repo}/app/AGENTS.local.md").read().strip()
@@ -160,10 +193,11 @@ step "6/8 Agent status integrations"
 if [ "$INTEGRATIONS" = 0 ] || [ -z "$HERDR_TUI" ]; then
   say "  · skipped$( [ -z "$HERDR_TUI" ] && echo ' (herdr CLI not found)')"
 else
-  # target:command — only for agents installed on this machine.
+  # target:command — only for agents installed here and, with --agents, only the chosen ones.
   for pair in claude:claude codex:codex antigravity-cli:agy opencode:opencode; do
     target="${pair%%:*}" cmd="${pair##*:}"
     command -v "$cmd" >/dev/null 2>&1 || continue
+    if [ -n "$AGENTS" ] && [ "$cmd" != opencode ]; then case " $AGENTS " in *" $cmd "*) ;; *) continue ;; esac; fi
     state="$("$HERDR_TUI" integration status 2>/dev/null | awk -v t="$target:" '$1==t {print $2}')"
     if [ "$state" = "current" ]; then say "  ✓ $target"; continue; fi
     if run "$HERDR_TUI" integration install "$target" >/dev/null 2>&1; then say "  ✓ $target installed"; else say "  ! $target: herdr integration install failed"; fi
@@ -181,4 +215,5 @@ fi
 
 step "8/8 Done"
 say "  ⌘/ shows every shortcut · ⌘N new agent · ⌘O open project · ⌘⇧V VO board · ⌘J agent waiting for you"
+say "  ⌥⌘, picks your agents and panels (Ajustes de VO)"
 say "  Undo: $REPO/uninstall.sh   (backup: ${BACKUP/#$HOME/~})"

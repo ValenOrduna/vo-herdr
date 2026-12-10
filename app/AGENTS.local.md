@@ -9,7 +9,7 @@ next install (the installer backs them up to `.vo-herdr-backups/` first).
   amber accent `#F5B94F`. Sidebar: `vo-brand` (logo → shortcuts sheet, + Agente, + Proyecto) and
   `vo-proyectos`. Top bar: `vo-tabs`. Overlays: `vo-menu` (context menus), `vo-confirm`. Right panel stack: `vo-board`, `vo-usage`, files, changes.
 - `vo-tabs` is also the command router: keys.json binds `vo-tabs.<command>` (agent, project,
-  branch, next-step, attention, shortcuts, hide-project, remove-project, panel-vo, panel-usage,
+  branch, next-step, attention, shortcuts, settings, hide-project, remove-project, panel-vo, panel-usage,
   panel-files, panel-changes)
   and its mod.json lists them in the palette. It sets the Dock badge (agents waiting) and the
   window title.
@@ -27,6 +27,10 @@ next install (the installer backs them up to `.vo-herdr-backups/` first).
   `ccusage`; one toast per window reset at 90 %.
 - `vo-atajos`: the ⌘/ guide, from `GUIDE` and `SHORTCUTS` in the shared `kit.js`.
 - Recent project folders: `shared` key `vo.recentFolders` (newest first, 8 at most).
+- Preferences: `vo.json` here (`agents`, `workflow`, `usage`) is the source of truth; `shared`
+  key `vo.prefs` is its live copy (`kit.js` `prefs()`, `enabledAgents()`, `savePrefs()`).
+  `vo-ajustes` (⌥⌘,, `vo-tabs.settings`) edits both. Every agent picker, the board, Límites and
+  the presets read `enabledAgents()`; never list `AGENTS` directly in UI.
 - `kit.js` in every VO mod is a copy of the repo's `app/shared/kit.js` (mods cannot import
   across folders). Change it in the repo.
 

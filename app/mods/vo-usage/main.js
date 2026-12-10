@@ -5,14 +5,14 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { exec, theme, window, checking, home, readTextFile, notify } from "herdr";
+import { enabledAgents, usageOn } from "./kit.js";
 
 const CCUSAGE = ["ccusage", "/opt/homebrew/bin/ccusage", "/usr/local/bin/ccusage"];
 const ALERT_AT = 90;
 const ALERTED = "vo-usage.alerted";
-const AGENTS = [
-  { key: "claude", name: "Claude", color: "#D97757" },
-  { key: "codex", name: "Codex", color: "#10A37F" },
-];
+// The agents this person uses (Ajustes de VO): the ones with usage windows get bars, the rest a cost line.
+const withLimits = () => enabledAgents().filter((a) => a.limits);
+const withoutLimits = () => enabledAgents().filter((a) => !a.limits);
 const AMBER = "#E8A317";
 const RED = "#E5484D";
 const POLL_MS = 60000;
@@ -82,8 +82,9 @@ export default class VoUsage extends View {
     this.error = "";
     this.loading = false;
     if (checking()) return;
-    this.refresh(cx);
-    cx.timer.every(POLL_MS, (cx) => { if (window()?.visible !== false) this.refresh(cx); });
+    // Turned off in Ajustes de VO: no ccusage runs and no toasts.
+    cx.timer.after(1500, (cx) => { if (usageOn()) this.refresh(cx); });
+    cx.timer.every(POLL_MS, (cx) => { if (window()?.visible !== false && usageOn()) this.refresh(cx); });
   }
 
   refresh(cx) {
@@ -95,9 +96,9 @@ export default class VoUsage extends View {
       const limits = {};
       const errors = [];
       if (usage.status === "fulfilled") {
-        for (const a of AGENTS) if (usage.value?.[a.key]) limits[a.key] = norm(usage.value[a.key]);
+        for (const a of withLimits()) if (usage.value?.[a.key]) limits[a.key] = norm(usage.value[a.key]);
       } else errors.push(usage.reason);
-      if (live.status === "fulfilled") {
+      if (live.status === "fulfilled" && withLimits().some((a) => a.key === "claude")) {
         const l = norm(live.value);
         const cur = limits.claude;
         if (!cur || (l.asOf ?? 0) > (cur.asOf ?? 0)) limits.claude = { ...l, cost: cur?.cost };
@@ -116,7 +117,7 @@ export default class VoUsage extends View {
     let seen;
     try { seen = new Set(JSON.parse(localStorage.getItem(ALERTED) ?? "[]")); } catch { seen = new Set(); }
     const before = seen.size;
-    for (const a of AGENTS) {
+    for (const a of withLimits()) {
       const d = limits[a.key];
       if (!d) continue;
       for (const [label, w] of [["5 h", d.w5], ["semana", d.wk]]) {
@@ -147,7 +148,7 @@ export default class VoUsage extends View {
 
   agent(t, a) {
     const d = this.limits[a.key];
-    const cost = d?.cost ?? this.costs[a.key];
+    const cost = d?.cost ?? this.costs[a.usage];
     return v_flex().gap(7).flex_none().pb(6)
       .child(h_flex().h(20).items_center().gap(8)
         .child(div().size(9).flex_none().rounded(5).bg(a.color))
@@ -160,7 +161,6 @@ export default class VoUsage extends View {
 
   render() {
     const t = theme();
-    const agy = this.costs.antigravity;
     return v_flex().id("vo-usage").size_full().px(16).py(10).gap(6).bg(t.background).overflow_hidden()
       .child(h_flex().id("u-head").h(22).flex_none().items_center().gap(8)
         .child(div().flex_1().text_size(11.5).font_semibold().text_color(t.dim).child("Límites"))
@@ -168,10 +168,10 @@ export default class VoUsage extends View {
           .text_color(this.loading ? t.accent : t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))
           .tooltip("Actualizar").on_click((_e, cx) => this.refresh(cx)).child(this.loading ? "Actualizando" : "Actualizar")))
       .when(Boolean(this.error), (el) => el.child(div().text_size(11.5).text_color(t.blocked).child(this.error)))
-      .children(AGENTS.map((a) => this.agent(t, a)))
-      .child(h_flex().h(22).flex_none().items_center().gap(8).text_size(11.5).text_color(t.dim)
-        .child(div().size(9).flex_none().rounded(5).bg("#4285F4").opacity(0.5))
-        .child(div().flex_1().min_w(0).truncate().child("Antigravity · sin datos de límite"))
-        .when(agy > 0, (el) => el.child(div().flex_none().child(money(agy)))));
+      .children(withLimits().map((a) => this.agent(t, a)))
+      .children(withoutLimits().map((a) => h_flex().h(22).flex_none().items_center().gap(8).text_size(11.5).text_color(t.dim)
+        .child(div().size(9).flex_none().rounded(5).bg(a.color).opacity(0.5))
+        .child(div().flex_1().min_w(0).truncate().child(`${a.name} · sin datos de límite`))
+        .when(this.costs[a.usage] > 0, (el) => el.child(div().flex_none().child(money(this.costs[a.usage]))))));
   }
 }

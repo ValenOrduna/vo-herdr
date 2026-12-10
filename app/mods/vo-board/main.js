@@ -4,8 +4,8 @@
 // Without .vo/ it offers to have an agent propose `vo init` (it never runs it by itself).
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { spaces, panes, run, theme, shared, setShared, window, checking, watchFolder } from "herdr";
-import { AGENTS, PRESETS, agentByKey, presetTask, baseName, gitRoot, board, placeOf } from "./kit.js";
+import { spaces, panes, run, theme, setShared, window, checking, watchFolder } from "herdr";
+import { PRESETS, presetTask, baseName, gitRoot, board, placeOf, enabledAgents, preferredAgent, prefs } from "./kit.js";
 
 const POLL_MS = 30000;
 const ORDER = ["blocked", "in-progress", "todo", "ready-for-review", "done"];
@@ -21,18 +21,18 @@ export default class VoBoard extends View {
     this.showDone = false;
     this.scroll = ScrollHandle.new();
     if (checking()) return;
-    cx.timer.every(POLL_MS, (cx) => { if (window()?.visible !== false && this.root) this.refresh(cx); });
+    cx.timer.every(POLL_MS, (cx) => { if (window()?.visible !== false && this.root && prefs().workflow) this.refresh(cx); });
   }
 
   close() { this.watch?.cancel(); }
 
-  agent() { return agentByKey(shared("vo.agent") ?? "claude"); }
+  agent() { return preferredAgent(); }
 
   // Re-read when the shown project changes.
   follow(cx) {
     const space = spaces().find((s) => s.active);
     const place = space ? placeOf(space, panes()) : "";
-    if (place === this.place || checking()) return;
+    if (place === this.place || checking() || !prefs().workflow) return;
     this.place = place;
     this.board = undefined;
     cx.spawn(async (cx) => {
@@ -95,7 +95,9 @@ export default class VoBoard extends View {
       .border_1().border_color(primary ? t.accent : t.input).bg(primary ? t.accent : t.raised)
       .text_color(primary ? t.accent_foreground : t.foreground).text_size(11.5).font_medium().cursor_pointer()
       .hover((s) => s.opacity(0.85)).tooltip(tip).on_click(action).child(text);
-    const picker = h_flex().gap(4).flex_none().children(AGENTS.map((a) => {
+    // Only the agents this person uses; with one there is nothing to pick.
+    const mine = enabledAgents();
+    const picker = mine.length < 2 ? div() : h_flex().gap(4).flex_none().children(mine.map((a) => {
       const on = this.agent().key === a.key;
       return div().id(`vb-agent-${a.key}`).size(14).rounded(7).flex_none().cursor_pointer()
         .bg(a.color).opacity(on ? 1 : 0.35).border_2().border_color(on ? t.foreground : t.chrome)
@@ -111,6 +113,7 @@ export default class VoBoard extends View {
     const shell = v_flex().id("vo-board").size_full().min_h(0).bg(t.background).text_color(t.foreground).child(head);
     const note = (text, color = t.dim) => div().px(14).pt(12).text_size(12).text_color(color).child(text);
 
+    if (!prefs().workflow) return shell.child(note("El flujo VO está apagado. Lo activás en Ajustes de VO (⌥⌘,)."));
     if (!this.place) return shell.child(note("Abrí un proyecto para ver su tablero."));
     if (this.board === undefined) return shell.child(note("Leyendo .vo/…"));
     if (this.board === null) {

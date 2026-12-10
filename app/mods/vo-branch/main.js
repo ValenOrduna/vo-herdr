@@ -4,7 +4,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { props, closeOverlay, openOverlay, theme, spaces, panes, settings, checking } from "herdr";
-import { AGENTS, branchError, baseName, gitRoot, board, placeOf } from "./kit.js";
+import { branchError, baseName, gitRoot, board, placeOf, enabledAgents, agentByKey, prefs } from "./kit.js";
 
 const PREFIXES = ["feat/", "fix/", "chore/", "refactor/", "docs/"];
 const OPEN = new Set(["todo", "in-progress", "blocked"]);
@@ -13,7 +13,7 @@ const LAST = "vo.lastAgent";
 export default class VoBranch extends View {
   init(_props, cx) {
     const last = localStorage.getItem(LAST);
-    this.model = AGENTS.some((a) => a.key === last) ? last : "claude";
+    this.model = agentByKey(last).key;
     this.text = "";
     this.error = "";
     this.repo = "";
@@ -47,7 +47,7 @@ export default class VoBranch extends View {
       this.repo = root ? baseName(root) : "";
       if (!root) this.error = "Esta carpeta no está en un repo git.";
       try {
-        const b = await board(root);
+        const b = prefs().workflow ? await board(root) : null;
         this.tickets = (b?.rows ?? []).filter((r) => OPEN.has(r.status)).slice(0, 4);
       } catch { this.tickets = []; }
       cx.notify();
@@ -72,7 +72,7 @@ export default class VoBranch extends View {
     this.error = branchError(branch);
     if (this.error) return;
     const space = this.space();
-    const model = AGENTS.find((m) => m.key === this.model) ?? AGENTS[0];
+    const model = agentByKey(this.model);
     localStorage.setItem(LAST, model.key);
     this.close();
     openOverlay({
@@ -109,6 +109,8 @@ export default class VoBranch extends View {
     const dir = settings()?.worktrees?.directory ?? "~/.herdr/worktrees";
     const where = this.repo && name && !branchError(name) ? `→ ${dir}/${this.repo}/${name.replace(/\//g, "-")}` : "";
     const rest = this.text.replace(/^[a-z]+\//, "");
+    const models = enabledAgents();
+    const only = models.length === 1 ? models[0] : null;
     return v_flex().id("vo-branch").track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
       .size_full().min_h(0).p(18).bg(t.popover).text_color(t.foreground)
       .child(h_flex().items_center()
@@ -121,8 +123,12 @@ export default class VoBranch extends View {
         .children(PREFIXES.map((p) => chip(`vb-prefix-${p}`, p, `Empezar con ${p}`, (_e, cx) => this.setText(p + rest, cx))))
         .children(this.tickets.map((r) => chip(`vb-ticket-${r.id}`, r.id, r.title, (_e, cx) => this.setText(`feat/${r.id}`, cx)))))
       .when(Boolean(where), (el) => el.child(div().pt(8).text_size(11).text_color(t.dim).truncate().child(where)))
-      .child(label("Agente de la primera pestaña"))
-      .child(h_flex().gap(8).children(AGENTS.map(model)))
+      // One agent: nothing to choose, just say which one opens.
+      .when(Boolean(only), (el) => el.child(h_flex().pt(14).gap(7).items_center().text_size(11.5).text_color(t.dim)
+        .child(div().size(8).rounded(4).bg(only.color)).child(`La primera pestaña abre ${only.name}.`)))
+      .when(!only, (el) => el
+        .child(label("Agente de la primera pestaña"))
+        .child(h_flex().gap(8).children(models.map(model))))
       .when(Boolean(this.error), (el) => el.child(div().pt(8).text_size(11.5).text_color(t.blocked).child(this.error)))
       .child(div().flex_1())
       .child(h_flex().pt(16).gap(8).justify_end()

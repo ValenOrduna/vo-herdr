@@ -2,8 +2,8 @@
 // grouped and searchable (kit.js SHORTCUTS, the same list scripts/check.mjs compares with keys.json).
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex, InputState, Input } from "gpui-base";
-import { props, closeOverlay, theme, checking } from "herdr";
-import { SHORTCUTS, GUIDE } from "./kit.js";
+import { props, closeOverlay, openOverlay, theme, checking } from "herdr";
+import { SHORTCUTS, GUIDE, DIALOG } from "./kit.js";
 
 export default class VoAtajos extends View {
   init(_props, cx) {
@@ -46,6 +46,12 @@ export default class VoAtajos extends View {
       .size_full().min_h(0).p(20).bg(t.popover).text_color(t.foreground)
       .child(h_flex().pb(12).items_center()
         .child(div().flex_1().text_size(16).font_semibold().child("Guía de VO"))
+        // Settings live one click away from the guide: the place people look first.
+        .child(h_flex().id("va-open-settings").h(26).px(10).mr(10).items_center().rounded(7).border_1().border_color(t.input)
+          .text_size(11.5).text_color(t.foreground).cursor_pointer().hover((s) => s.border_color(t.accent))
+          .tooltip("Elegí tus agentes y qué paneles ver")
+          .on_click(() => { this.close(); openOverlay({ mod: "vo-ajustes", kind: "dialog", ...DIALOG.ajustes }); })
+          .child("Ajustes ⌥⌘,"))
         .child(div().text_size(11).text_color(t.dim).child("⌘/ o Esc para cerrar")))
       .when(!q, (el) => el
         .child(div().pb(6).text_size(10.5).font_semibold().text_color(t.dim).child("CÓMO ESTÁ ORGANIZADA LA VENTANA"))

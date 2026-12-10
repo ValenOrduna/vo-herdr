@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.3.0
+
+Your agents, your panels. Someone who only uses Claude no longer sees Codex or Antigravity
+anywhere; someone without vo-skills no longer sees a VO board they can't use.
+
+- **Ajustes de VO (⌥⌘,).** A new dialog turns each agent on or off (it says which ones are
+  installed), picks the agent for the board and *¿Qué sigo?*, and turns the VO workflow and the
+  Límites panel on or off. Changes apply at once in every part of the window. Also in the
+  palette, the welcome toast and a button in the ⌘/ guide.
+- **`vo.json`.** Preferences live in `~/.config/herdr-app/vo.json` (`agents`, `workflow`,
+  `usage`): readable, editable by hand, backed up and restored like the rest.
+- **Only installed agents, from the start.** The installer, and Herdr itself when there is no
+  `vo.json`, enable only the agents found on your PATH.
+- **Installer flags.** `--agents claude[,codex,agy]`, `--no-vo`, `--no-usage`. Re-running the
+  installer keeps your choices unless a flag says otherwise; status hooks are installed only for
+  the chosen agents.
+- **Dialogs show only your agents.** New agent / project lists your agents plus Terminal, with
+  ⌘1–N matching; New branch hides the picker when you use one agent and says which one opens.
+  A remembered agent you turned off falls back to one you use (it never launches).
+- **Tablero** shows only your agents in its picker (none with one agent). With the VO workflow
+  off, the board, the presets, ⌥⌘N, the sidebar chips and the menu item go away and `vos` is
+  never run.
+- **Límites** shows bars only for your agents with usage windows and a cost line for the rest.
+  Off (or with no agent that has limits), its tab button disappears and `ccusage` stops running.
+- **Checks.** `npm run check` keeps the installer's agent list in step with `kit.js` and makes
+  sure every dialog size a mod uses exists.
+
 ## 1.2.0
 
 ### Projects sidebar

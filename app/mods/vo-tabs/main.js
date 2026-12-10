@@ -5,7 +5,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { Button, h_flex, Scrollbar, ScrollHandle } from "gpui-base";
 import { spaces, panes, agents, checking, run, openOverlay, theme, window, shared, setShared, layout, settings, nextCommand, notify, setBadge, setWindowTitle } from "herdr";
-import { DIALOG, PRESETS, STATE, agentByKey, presetTask, placeOf, rank, setHidden, confirmRemoveProject } from "./kit.js";
+import { DIALOG, PRESETS, STATE, preferredAgent, presetTask, placeOf, rank, setHidden, confirmRemoveProject, loadPrefs, prefs, usageOn } from "./kit.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
 
 
@@ -61,11 +61,13 @@ export default class Tabs extends View {
     this.swipe = { acc: 0, steps: 0, at: 0, last: 0 };
     this.hoverTab = null;
     if (checking()) return;
+    // vo.json → live preferences (or, on a first run without it, only the agents installed here).
+    cx.spawn(async (cx) => { await loadPrefs(); cx.notify(); });
     // First run after install: one toast that says where everything is explained.
     if (localStorage.getItem("vo.welcomed") !== "1") {
       localStorage.setItem("vo.welcomed", "1");
       cx.timer.after(2500, () => notify({
-        title: "Bienvenido a VO", body: "⌘/ abre la guía: qué es cada parte y todos los atajos.",
+        title: "Bienvenido a VO", body: "⌘/ abre la guía. ⌥⌘, elige tus agentes y qué paneles ver.",
         level: "info", timeout: 12000, action: { name: "vo-tabs.shortcuts" },
       }));
     }
@@ -92,6 +94,7 @@ export default class Tabs extends View {
       case "next-step": return this.nextStep(space);
       case "attention": return this.attention();
       case "shortcuts": return openOverlay({ mod: "vo-atajos", kind: "dialog", ...DIALOG.guide });
+      case "settings": return openOverlay({ mod: "vo-ajustes", kind: "dialog", ...DIALOG.ajustes });
       case "hide-project": return space && setHidden("space", space.id, true);
       case "remove-project": return confirmRemoveProject(space?.id);
       case "panel-vo": return this.togglePanel(space, "vo", cx);
@@ -104,7 +107,8 @@ export default class Tabs extends View {
 
   // Ask the preferred agent, in a new tab of this project, what the next VO step is.
   nextStep(space) {
-    const agent = agentByKey(shared("vo.agent") ?? "claude");
+    if (!prefs().workflow) return this.off("El flujo VO está apagado");
+    const agent = preferredAgent();
     const preset = PRESETS.find((p) => p.key === "next");
     run("tab.new", { space: space?.id, argv: agent.argv, task: presetTask(preset) });
   }
@@ -117,8 +121,21 @@ export default class Tabs extends View {
     else notify({ title: "Ningún agente te espera", level: "info", timeout: 2500 });
   }
 
+  // A VO part this person turned off: say where to turn it back on.
+  off(title) {
+    notify({ title, body: "Lo activás en Ajustes de VO (⌥⌘,).", level: "info", timeout: 4000, action: { name: "vo-tabs.settings" } });
+  }
+
+  // The VO panels this person wants (Ajustes de VO), among the ones the layout has.
+  voPanels(root) {
+    const want = { vo: prefs().workflow, usage: usageOn() };
+    return ["vo", "usage"].filter((key) => want[key] && findNode(root, key));
+  }
+
   togglePanel(space, id, cx) {
     const root = layout();
+    if (id === "vo" && !prefs().workflow) return this.off("El tablero VO está apagado");
+    if (id === "usage" && !usageOn()) return this.off("Límites está apagado");
     const panel = findNode(root, "panel"), body = findNode(root, "panel-body");
     if (!findNode(root, id)) return;
     const on = panel && !panel.hidden && body?.active === id;
@@ -253,7 +270,7 @@ export default class Tabs extends View {
       if (active >= 0) this.scroll.scroll_to_item(active);
     }
     const allowed = shared("workspace.panels") ?? ["files", "changes"];
-    const enabled = [...["vo", "usage"].filter((key) => findNode(root, key)), ...["files", "changes"].filter((key) => allowed.includes(key))];
+    const enabled = [...this.voPanels(root), ...["files", "changes"].filter((key) => allowed.includes(key))];
     const windows = w?.platform === "windows";
     const rowWidth = (this.rowWidth ?? Infinity) / settings().zoom;
     const captions = w?.buttons ? 3 * (windows ? 28 : 22) + 2 * 8 + 16 : 0;
@@ -327,6 +344,9 @@ export default class Tabs extends View {
         .when(c.active && !compact, el => el.child(foot("right").right(0)));
     };
     const panel = findNode(root, "panel"), body = findNode(root, "panel-body");
+    // A VO panel that was just turned off in Ajustes closes instead of staying on screen.
+    const shownNow = shownPanel(panel, body);
+    if ((shownNow === "vo" || shownNow === "usage") && !enabled.includes(shownNow) && !this.pending) this.choosePanel(space, null, cx);
     this.syncPanel(space, panel, body, enabled, cx);
     const panelButton = (id, label, icon, keys) => {
       const on = panel && !panel.hidden && body?.active === id;

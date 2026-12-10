@@ -5,9 +5,10 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { props, closeOverlay, openOverlay, theme, spaces, panes, run, pickFolder, checking, shared, setShared } from "herdr";
-import { AGENTS, SHELL, PRESETS, presetTask, baseName, tilde, gitRoot, board, placeOf } from "./kit.js";
+import { SHELL, PRESETS, presetTask, baseName, tilde, gitRoot, board, placeOf, enabledAgents, prefs } from "./kit.js";
 
-const CHOICES = [...AGENTS, SHELL];
+// Only the agents this person uses (Ajustes de VO), plus a plain terminal.
+const choices = () => [...enabledAgents(), SHELL];
 const LAST = "vo.lastAgent";
 const RECENT = "vo.recentFolders";
 const RECENT_MAX = 8;
@@ -17,7 +18,7 @@ export default class VoProyecto extends View {
     const p = props() ?? {};
     this.mode = p.mode === "agente" ? "agente" : "proyecto";
     const last = localStorage.getItem(LAST);
-    this.agent = CHOICES.some((a) => a.key === last) ? last : "claude";
+    this.agent = choices().some((a) => a.key === last) ? last : choices()[0].key;
     this.preset = p.preset ?? "libre";
     this.folder = this.mode === "agente" ? (p.folder || this.spaceFolder()) : "";
     this.error = "";
@@ -33,6 +34,11 @@ export default class VoProyecto extends View {
       cx.timer.after(300, () => this.task.focus());
       this.inspect(cx);
     }
+  }
+
+  // VO presets need the VO workflow on (Ajustes de VO); without it the dialog never runs vos.
+  workflow() {
+    return prefs().workflow;
   }
 
   space() {
@@ -53,6 +59,7 @@ export default class VoProyecto extends View {
   inspect(cx) {
     const folder = this.folder;
     this.vo = undefined;
+    if (!this.workflow()) { this.vo = null; this.preset = "libre"; return; }
     cx.spawn(async (cx) => {
       let found = null;
       try { found = await board((await gitRoot(folder)) ?? folder); } catch { found = null; }
@@ -92,12 +99,14 @@ export default class VoProyecto extends View {
     if (!agent.argv) return undefined;
     const typed = this.task.value().trim();
     if (typed) return typed;
+    if (!this.workflow()) return undefined;
     const preset = PRESETS.find((x) => x.key === this.preset);
     return preset?.task && this.usable(preset) ? presetTask(preset, this.nextTicket()) : undefined;
   }
 
   submit() {
-    const agent = CHOICES.find((a) => a.key === this.agent) ?? AGENTS[0];
+    const list = choices();
+    const agent = list.find((a) => a.key === this.agent) ?? list[0];
     const task = this.firstMessage(agent);
     const launch = agent.argv ? { argv: agent.argv, ...(task ? { task } : {}) } : {};
     if (this.mode === "proyecto") {
@@ -132,8 +141,9 @@ export default class VoProyecto extends View {
     if (e.modifiers?.platform && e.key === "enter") { this.submit(); cx.stop_propagation(); return; }
     // ⌘1…4 pick the agent without leaving the text field.
     const n = Number(e.key);
-    if (e.modifiers?.platform && n >= 1 && n <= CHOICES.length) {
-      this.agent = CHOICES[n - 1].key;
+    const list = choices();
+    if (e.modifiers?.platform && n >= 1 && n <= list.length) {
+      this.agent = list[n - 1].key;
       cx.stop_propagation();
       cx.notify();
     }
@@ -178,7 +188,11 @@ export default class VoProyecto extends View {
         .child(this.folder ? tilde(this.folder) : "Elegir carpeta…"))
       .child(div().text_size(11.5).text_color(t.accent).child(this.folder ? "Cambiar" : "Buscar"));
     const counts = this.vo?.counts ?? {};
-    const voLine = !this.folder ? ""
+    const flow = this.workflow();
+    const list = choices();
+    // A remembered agent that was turned off since: show the first one this person uses.
+    if (!list.some((a) => a.key === this.agent)) this.agent = list[0].key;
+    const voLine = !this.folder || !flow ? ""
       : this.vo === undefined ? "Buscando .vo/…"
       : this.vo === null ? "Sin .vo/ · «Iniciar VO» le pide al agente que proponga vo init"
       : `Proyecto VO · ${counts.todo ?? 0} por hacer · ${counts["in-progress"] ?? 0} en curso · ${counts["ready-for-review"] ?? 0} para revisar`;
@@ -210,12 +224,14 @@ export default class VoProyecto extends View {
         .child(label("Nombre"))
         .child(Input.new(this.name).h(36).px(10).rounded(9).border_1().border_color(t.input)
           .bg(t.background).text_size(12.8).text_color(t.foreground)))
-      .child(label(project ? "Agente para empezar" : "Agente", "⌘1–4"))
-      .child(h_flex().gap(8).children(CHOICES.map(agent)))
+      .child(label(project ? "Agente para empezar" : "Agente", `⌘1–${list.length}`))
+      .child(h_flex().gap(8).children(list.map(agent)))
       .when(!shell, (el) => el
-        .child(label("Flujo VO"))
-        .child(h_flex().gap(6).flex_wrap().children(PRESETS.filter((p) => !p.noVo || this.vo === null).map(chip)))
-        .child(div().pt(8))
+        .when(flow, (el) => el
+          .child(label("Flujo VO"))
+          .child(h_flex().gap(6).flex_wrap().children(PRESETS.filter((p) => !p.noVo || this.vo === null).map(chip)))
+          .child(div().pt(8)))
+        .when(!flow, (el) => el.child(label("Primera instrucción")))
         .child(Input.new(this.task).h(36).px(10).rounded(9).border_1().border_color(t.input)
           .bg(t.background).text_size(12.5).text_color(t.foreground)))
       .when(Boolean(this.error), (el) => el.child(div().pt(8).text_size(11.5).text_color(t.blocked).child(this.error)))
