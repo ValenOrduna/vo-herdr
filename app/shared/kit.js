@@ -17,7 +17,7 @@ export const SHELL = { key: "shell", name: "Terminal", color: "#8A8D93", argv: n
 // Preferences: which agents this person uses and which VO parts they want. The file
 // `<appHome>/vo.json` is the source of truth (the installer writes it, people may edit it,
 // the ⌥⌘, dialog saves it); `shared("vo.prefs")` is its live copy every mod reads.
-//   { "agents": ["claude"], "workflow": true, "usage": true }
+//   { "agents": ["claude"], "workflow": true, "usage": true, "context": true }
 export const PREFS_KEY = "vo.prefs";
 const PREFS_SEED = "vo.prefs.file"; // the file text last applied, so a hand edit is picked up once
 export const prefsPath = () => `${appHome()}/vo.json`;
@@ -28,6 +28,7 @@ export function normalizePrefs(v) {
     agents: keys && keys.length ? [...new Set(keys)] : null, // null: every agent
     workflow: v?.workflow !== false, // VO board, presets, ⌥⌘N, board chips (needs vo-skills)
     usage: v?.usage !== false,       // Límites panel
+    context: v?.context !== false,   // "ctx %" per agent in the sidebar (hooks: app/hooks/vo-context.py)
   };
 }
 export const prefs = () => normalizePrefs(shared(PREFS_KEY));
@@ -45,7 +46,7 @@ export const preferredAgent = () => agentByKey(shared("vo.agent"));
 // Límites makes sense only with an agent that has usage windows.
 export const usageOn = () => prefs().usage && enabledAgents().some((a) => a.limits);
 
-const prefsText = (p) => `${JSON.stringify({ agents: p.agents ?? AGENTS.map((a) => a.key), workflow: p.workflow, usage: p.usage }, null, 2)}\n`;
+const prefsText = (p) => `${JSON.stringify({ agents: p.agents ?? AGENTS.map((a) => a.key), workflow: p.workflow, usage: p.usage, context: p.context }, null, 2)}\n`;
 
 // Saves preferences: live at once, then to vo.json (a failed write keeps the live copy).
 export async function savePrefs(patch) {
@@ -64,6 +65,29 @@ export async function savePrefs(patch) {
 export async function installed(bin) {
   try { return (await exec("/bin/sh", ["-c", `command -v ${bin}`], { timeout: 5000 })).code === 0; }
   catch { return false; }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Context window per agent terminal, written by the Claude/Codex hooks (app/hooks/vo-context.py)
+// to ~/.local/state/vo-herdr/context/<address>.json: { agent, tokens, window, pct, at }.
+export const contextPath = (address) => `${home()}/.local/state/vo-herdr/context/${address}.json`;
+export const CONTEXT_WARN = 60;  // amber: finish the phase soon
+export const CONTEXT_ALERT = 80; // red and one toast: clear or compact now
+export async function readContext(address) {
+  try {
+    const text = await readTextFile(contextPath(address));
+    const c = text ? JSON.parse(text) : null;
+    return c && typeof c.pct === "number" ? c : null;
+  } catch { return null; }
+}
+const kTokens = (n) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n ?? 0));
+// "Contexto: 124k de 200k tokens (62 %)" plus what to do about it.
+export function contextTip(c) {
+  const what = `Contexto: ${kTokens(c.tokens)} de ${kTokens(c.window)} tokens (${Math.round(c.pct)} %)`;
+  const clear = c.agent === "codex" ? "/new" : "/clear";
+  if (c.pct >= CONTEXT_ALERT) return `${what}. Terminá la fase y hacé ${clear}, o /compact si tenés que seguir.`;
+  if (c.pct >= CONTEXT_WARN) return `${what}. Buen momento para cerrar la fase; el estado vive en .vo/.`;
+  return what;
 }
 
 // Startup: apply vo.json when it changed since last time; with no file and no saved choice,
@@ -112,7 +136,7 @@ export const DIALOG = {
   rama: { width: 500, height: 430 },
   confirm: { width: 460, height: 250 },
   guide: { width: 820, height: 680 },
-  ajustes: { width: 520, height: 520 },
+  ajustes: { width: 520, height: 580 },
 };
 
 // Workflow presets: the first message an agent gets. {ticket} is filled in when known.
@@ -351,7 +375,7 @@ export function closeTerminal(pane, terminal, name) {
 // The window, part by part, for the guide (⌘/).
 export const GUIDE = [
   ["Barra lateral · Proyectos", "Cada tarjeta es un proyecto (una carpeta); la del borde amarillo es la que estás viendo. Adentro: sus agentes y sus terminales, por separado. Flecha: plegar. Clic derecho o ⋯: acciones (agente, rama, tablero, ocultar, quitar de Herdr)."],
-  ["Barra lateral · Agentes", "Todos los agentes vivos, primero los que te esperan. Pasá el mouse para fijar o cerrar. ⌘J va al que más espera."],
+  ["Barra lateral · Agentes", "Todos los agentes vivos, primero los que te esperan. La barrita con % es cuánto contexto usó (Claude y Codex): ámbar al 60 %, rojo y aviso al 80 %. ⌘J va al que más espera."],
   ["Pestañas (arriba)", "Las terminales del proyecto activo. El punto rojo te espera, el verde terminó, el círculo trabaja. Clic del medio o × cierra."],
   ["Paneles (arriba a la derecha)", "VO: tickets y gate del proyecto (⌘⇧V). Límites: uso de Claude y Codex (⌘⇧U). Archivos (⌘⇧E). Cambios de git (⌘⇧G). ¿Usás sólo un agente o no usás VO? ⌥⌘, elige qué se muestra."],
 ];

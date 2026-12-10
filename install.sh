@@ -10,6 +10,7 @@
 #   ./install.sh --agents claude     the agents you use: claude, codex, agy (default: the installed ones)
 #   ./install.sh --no-vo             hide the VO workflow (board, presets) if you don't use vo-skills
 #   ./install.sh --no-usage          hide the Límites panel
+#   ./install.sh --no-context        no context-window hooks (Claude/Codex) and no "ctx %" in the sidebar
 # Later changes: ⌥⌘, in Herdr (Ajustes de VO), or edit ~/.config/herdr-app/vo.json.
 set -euo pipefail
 
@@ -18,7 +19,7 @@ APP_HOME="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
 TUI_CONFIG="$HOME/.config/herdr/config.toml"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 BACKUP="$APP_HOME/.vo-herdr-backups/$STAMP"
-DRY=0 KEEP_KEYS=0 INTEGRATIONS=1 WORKTREES="" AGENTS="" WORKFLOW="" USAGE=""
+DRY=0 KEEP_KEYS=0 INTEGRATIONS=1 WORKTREES="" AGENTS="" WORKFLOW="" USAGE="" CONTEXT=""
 KNOWN_AGENTS="claude codex agy"
 
 while [ $# -gt 0 ]; do
@@ -30,7 +31,8 @@ while [ $# -gt 0 ]; do
     --agents) AGENTS="$(printf '%s' "${2:?--agents needs a list, e.g. claude,codex}" | tr ',' ' ')"; shift ;;
     --no-vo) WORKFLOW=false ;;
     --no-usage) USAGE=false ;;
-    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+    --no-context) CONTEXT=false ;;
+    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   shift
@@ -92,6 +94,8 @@ if [ "$DRY" = 0 ]; then
   done
   for mod in "$APP_HOME"/mods/vo-*; do if [ -d "$mod" ]; then cp -R "$mod" "$BACKUP/mods/"; fi; done
   if [ -e "$TUI_CONFIG" ]; then cp "$TUI_CONFIG" "$BACKUP/tui-config.toml"; fi
+  if [ -e "$HOME/.claude/settings.json" ]; then cp "$HOME/.claude/settings.json" "$BACKUP/claude-settings.json"; fi
+  if [ -e "$HOME/.codex/hooks.json" ]; then cp "$HOME/.codex/hooks.json" "$BACKUP/codex-hooks.json"; fi
   say "  ✓ saved"
 else
   say "  would back up keys, programs, settings, vo.json, AGENTS.local.md, layouts/vo.json and mods/vo-*"
@@ -124,7 +128,7 @@ else
   say "  ✓ keys.json (macOS shortcuts; ⌘/ shows them all)"
 fi
 [ "$DRY" = 1 ] || VO_REPO="$REPO" VO_APP="$APP_HOME" VO_WT="$WORKTREES" VO_TUI="$TUI_CONFIG" \
-  VO_AGENTS="$AGENTS" VO_DETECTED="$DETECTED" VO_WORKFLOW="$WORKFLOW" VO_HAS_VOS="$HAS_VOS" VO_USAGE="$USAGE" python3 - <<'PY'
+  VO_AGENTS="$AGENTS" VO_DETECTED="$DETECTED" VO_WORKFLOW="$WORKFLOW" VO_HAS_VOS="$HAS_VOS" VO_USAGE="$USAGE" VO_CONTEXT="$CONTEXT" python3 - <<'PY'
 import json, os, re
 
 repo, app, wt, tui = os.environ["VO_REPO"], os.environ["VO_APP"], os.environ["VO_WT"], os.environ["VO_TUI"]
@@ -163,10 +167,38 @@ if chosen: prefs["agents"] = chosen
 prefs.setdefault("agents", ["claude", "codex", "agy"])
 if os.environ["VO_USAGE"] == "false": prefs["usage"] = False
 prefs.setdefault("usage", True)
+if os.environ["VO_CONTEXT"] == "false": prefs["context"] = False
+prefs.setdefault("context", True)
 if os.environ["VO_WORKFLOW"] == "false": prefs["workflow"] = False
 prefs.setdefault("workflow", os.environ["VO_HAS_VOS"] == "true")
 save(prefs_path, prefs)
-print(f"  ✓ vo.json agents → {', '.join(prefs['agents'])} · VO workflow {'on' if prefs['workflow'] else 'off'} · Límites {'on' if prefs['usage'] else 'off'} (⌥⌘, changes it)")
+print(f"  ✓ vo.json agents → {', '.join(prefs['agents'])} · VO workflow {'on' if prefs['workflow'] else 'off'} · Límites {'on' if prefs['usage'] else 'off'} · context {'on' if prefs['context'] else 'off'} (⌥⌘, changes it)")
+
+# Context hooks: Claude and Codex report how full each terminal's context is (vo-context.py).
+# Our entries are found by the script's path, so re-installs replace them and uninstall removes them.
+import shutil
+hook_script = f"{app}/vo-context.py"
+shutil.copyfile(f"{repo}/app/hooks/vo-context.py", hook_script)
+EVENTS = ["SessionStart", "UserPromptSubmit", "PostToolUse", "Stop"]
+FILES = {"claude": os.path.expanduser("~/.claude/settings.json"), "codex": os.path.expanduser("~/.codex/hooks.json")}
+for agent, path in FILES.items():
+    if not os.path.isdir(os.path.dirname(path)):
+        continue
+    data = load(path, {})
+    hooks = data.get("hooks") if isinstance(data.get("hooks"), dict) else {}
+    for event in list(hooks):
+        groups = [dict(g, hooks=[h for h in g.get("hooks", []) if "vo-context.py" not in str(h.get("command", ""))]) for g in hooks[event]]
+        hooks[event] = [g for g in groups if g["hooks"]]
+        if not hooks[event]: del hooks[event]
+    want = prefs["context"] and agent in prefs["agents"]
+    if want:
+        for event in EVENTS:
+            hooks.setdefault(event, []).append({"hooks": [{"type": "command", "command": f"python3 '{hook_script}' {agent}", "timeout": 5}]})
+    if hooks or "hooks" in data:
+        data["hooks"] = hooks
+        save(path, data)
+    note = " (Codex asks you to trust it once: /hooks)" if want and agent == "codex" else ""
+    print(f"  {'✓' if want else '·'} {agent} context hook {'installed' if want else 'not installed'}{note}")
 
 # AGENTS.local.md: one managed block, the person's own notes stay.
 start, end = "<!-- vo-herdr:start -->", "<!-- vo-herdr:end -->"

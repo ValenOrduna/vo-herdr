@@ -83,7 +83,10 @@ export default class VoAjustes extends View {
           p.workflow, () => savePrefs({ workflow: !p.workflow }), this.found.vos === false && p.workflow))
         .child(row("va-usage", null, "Límites de uso",
           enabled.some((a) => a.limits) ? "Ventanas de 5 h y semana, costo de hoy" : "Ninguno de tus agentes tiene datos de límites",
-          p.usage, () => savePrefs({ usage: !p.usage }), !enabled.some((a) => a.limits) && p.usage)))
+          p.usage, () => savePrefs({ usage: !p.usage }), !enabled.some((a) => a.limits) && p.usage))
+        .child(row("va-context", null, "Contexto de cada agente",
+          "«ctx %» en la barra y un aviso al 80 % (Claude y Codex)",
+          p.context, () => savePrefs({ context: !p.context }))))
       .child(div().flex_1().min_h(12))
       .child(h_flex().pt(14).items_center().gap(8)
         .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(`Se guarda en ${tilde(prefsPath())}`))

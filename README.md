@@ -28,6 +28,14 @@ Right-click any project or agent for its actions.
 | **Dock and title** | The Dock badge counts agents waiting for you; the window title says the project and how many wait. |
 | **Ajustes de VO** (`vo-ajustes`, ⌥⌘,) | Your agents (on/off, installed or not), the agent for the board, and whether to show the VO workflow and Límites. |
 
+## Context per agent
+
+Claude and Codex agents show how much of their context window they've used (`▬ 62%`): amber at
+60 %, red and a toast at 80 %, when it's time to close the phase and `/clear` (the VO state lives
+in `.vo/`). A small hook (`app/hooks/vo-context.py`, installed into Claude's and Codex's hooks)
+reads the transcript and writes one file per Herdr terminal. `./install.sh --no-context` skips it.
+Antigravity exposes no token data.
+
 ## Only the agents you use
 
 Use only Claude? Then you only see Claude. On install, vo-herdr enables the agents it finds on
@@ -87,6 +95,7 @@ The choice lives in `~/.config/herdr-app/vo.json` and survives re-installs:
 ./install.sh --worktrees ~/Code/wt # where new worktrees go
 ./install.sh --agents claude       # the agents you use (default: the installed ones)
 ./install.sh --no-vo --no-usage    # hide the VO workflow / the Límites panel
+./install.sh --no-context          # no context hooks, no "ctx %" in the sidebar
 ./uninstall.sh                     # restore your setup from before vo-herdr
 ./uninstall.sh --list              # list backups
 ```
@@ -107,6 +116,7 @@ app/
   keys.json              macOS shortcuts
   programs.json          VO icon for pipeline terminals
   AGENTS.local.md        notes for coding agents working on this Herdr install
+  hooks/vo-context.py    Claude/Codex hook: context window per Herdr terminal
 scripts/check.mjs        static checks (JSON, syntax, imports, commands ↔ keys ↔ sheet)
 install.sh, uninstall.sh
 ```

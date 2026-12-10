@@ -90,6 +90,17 @@ for (const m of mods) {
 }
 ok(`agents ${kitAgents.join(", ")} match install.sh; dialog sizes defined`);
 
+console.log("Hooks");
+// vo-context.py must compile and, outside Herdr (no HC_TERMINAL_ID), exit 0 without output.
+const hook = join(APP, "hooks", "vo-context.py");
+const compiled = spawnSync("python3", ["-c", "import ast,sys; ast.parse(open(sys.argv[1]).read())", hook], { encoding: "utf8" });
+if (compiled.status !== 0) fail(`vo-context.py: ${compiled.stderr.trim()}`);
+const env = { ...process.env };
+delete env.HC_TERMINAL_ID;
+const quiet = spawnSync("python3", [hook, "claude"], { input: "{}", encoding: "utf8", env });
+if (quiet.status !== 0 || quiet.stdout || quiet.stderr) fail("vo-context.py: outside Herdr it must exit 0 silently");
+ok("vo-context.py compiles and stays silent outside Herdr");
+
 console.log("Layout");
 const layout = json(join(APP, "layouts", "vo.json"));
 const used = new Set();

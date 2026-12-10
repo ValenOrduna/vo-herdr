@@ -9,10 +9,10 @@
 // Hiding is display only and never closes anything; "Quitar de Herdr" closes, after asking.
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, InputState, Input } from "gpui-base";
-import { agents, spaces, panes, machines, run, openOverlay, exec, theme, shared, setAgentOrder, checking, window } from "herdr";
+import { agents, spaces, panes, machines, run, openOverlay, exec, theme, shared, setAgentOrder, checking, window, notify } from "herdr";
 import {
   STATE, DIALOG, kindOf, iconPath, rank, ago, board, placeOf, readHidden, writeHidden, setHidden,
-  terminalName, openMenu, closeTerminal, prefs,
+  terminalName, openMenu, closeTerminal, prefs, readContext, contextTip, CONTEXT_WARN, CONTEXT_ALERT,
 } from "./kit.js";
 
 const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
@@ -21,6 +21,8 @@ const LEGACY_ARCHIVE = "vo-proyectos.archived";
 const COLLAPSED_KEY = "vo-proyectos.collapsed";
 const AGENTS_OPEN_KEY = "vo-proyectos.agentsOpen";
 const GIT_MS = 10000;   // uncommitted changes
+const CONTEXT_MS = 5000; // context window per agent (hook files)
+const CONTEXT_TOLD = "vo-proyectos.contextTold";
 const VO_EVERY = 3;     // VO boards every third git round (30 s)
 const LISTED = new Set(["blocked", "done", "working"]);
 const ICON = (name) => `mods/workspace-chrome/${name}.svg`;
@@ -46,6 +48,7 @@ export default class VoProyectos extends View {
     this.dirty = {};    // top -> uncommitted file count
     this.boards = {};   // top -> VO board | null
     this.round = 0;
+    this.ctx = {};      // agent address -> { agent, tokens, window, pct, at }
     this.hover = null;  // id of the row under the pointer (its actions show)
     this.scroll = ScrollHandle.new();
     this.runningScroll = ScrollHandle.new();
@@ -63,6 +66,7 @@ export default class VoProyectos extends View {
     cx.timer.every(2000, (cx) => this.look(cx));
     cx.timer.after(1500, (cx) => this.status(cx));
     cx.timer.every(GIT_MS, (cx) => { if (window()?.visible !== false) this.status(cx); });
+    cx.timer.every(CONTEXT_MS, (cx) => { if (window()?.visible !== false && prefs().context) this.context(cx); });
     // Agent ages ("4 min") move once a minute.
     cx.timer.every(60000, (cx) => { if (window()?.visible !== false) cx.notify(); });
   }
@@ -124,6 +128,52 @@ export default class VoProyectos extends View {
       this.prune();
       cx.notify();
     });
+  }
+
+  // How full each live agent's context is, from the hook files; one toast when one crosses CONTEXT_ALERT.
+  context(cx) {
+    const live = agents().filter((a) => a.address);
+    cx.spawn(async (cx) => {
+      const next = {};
+      for (const a of live) {
+        const c = await readContext(a.address);
+        if (c) next[a.address] = c;
+      }
+      const changed = JSON.stringify(next) !== JSON.stringify(this.ctx);
+      this.ctx = next;
+      this.warnContext(live, next);
+      if (changed) cx.notify();
+    });
+  }
+
+  warnContext(live, ctx) {
+    let told;
+    try { told = new Set(JSON.parse(localStorage.getItem(CONTEXT_TOLD) ?? "[]")); } catch { told = new Set(); }
+    const before = told.size;
+    for (const a of live) {
+      const c = ctx[a.address];
+      if (!c || c.pct < CONTEXT_ALERT) continue;
+      const key = `${a.address}:${c.session ?? ""}`;
+      if (told.has(key)) continue;
+      told.add(key);
+      const name = terminalName(a);
+      notify({ title: `${name} · ${a.space_name || "agente"} usó ${Math.round(c.pct)} % del contexto`, body: contextTip(c), level: "warning", timeout: 10000 });
+    }
+    if (told.size !== before) localStorage.setItem(CONTEXT_TOLD, JSON.stringify([...told].slice(-60)));
+  }
+
+  // "ctx 62%": how full an agent's context is. Dim under CONTEXT_WARN, amber, then red.
+  contextTag(t, address) {
+    if (!prefs().context) return null;
+    const c = this.ctx[address];
+    if (!c) return null;
+    const pct = Math.round(c.pct);
+    const color = pct >= CONTEXT_ALERT ? t.blocked : pct >= CONTEXT_WARN ? "#E8A317" : t.dim;
+    return h_flex().id(`vp-ctx-${address}`).flex_none().gap(3).items_center().text_size(10.5)
+      .font_medium().text_color(color).tooltip(contextTip(c))
+      .child(div().w(16).h(4).rounded(2).bg(t.border).overflow_hidden()
+        .child(div().h(4).rounded(2).bg(color).w(`${Math.max(6, Math.min(100, pct))}%`)))
+      .child(div().child(`${pct}%`));
   }
 
   // Forget hidden and collapsed ids whose space or terminal is gone (only once every machine answered).
@@ -339,6 +389,7 @@ export default class VoProyectos extends View {
       .child(h_flex().flex_1().min_w(0).gap(6).items_center().text_size(12.5)
         .child(div().flex_initial().min_w(0).truncate().text_color(on ? t.foreground : t.muted).font_medium().child(name))
         .when(Boolean(extra), (el) => el.child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(extra))))
+      .when(!hovered && agent && Boolean(this.contextTag(t, p.terminal)), (el) => el.child(this.contextTag(t, p.terminal)))
       .when(!hovered && Boolean(tag), (el) => el.child(tag))
       .when(!hovered && !tag && agent, (el) => el.child(div().id(`vp-idle-${p.pane}`).size(6).flex_none().mr(4).rounded(3)
         .border_1().border_color(t.dim).tooltip("Sin tarea: espera que le escribas")))
@@ -482,7 +533,9 @@ export default class VoProyectos extends View {
                 .child(div().flex_none().text_size(12).font_medium().text_color(t.foreground).child(name))
                 .child(div().min_w(0).truncate().text_size(11).text_color(t.dim).child(`· ${project}`)))
               .when(Boolean(doing), (el) => el.child(div().truncate().text_size(10.5).text_color(t.dim).child(doing))))
-            .when(!hovered, (el) => el.child(this.stateTag(t, a.status, a.since)))
+            .when(!hovered, (el) => el.child(v_flex().flex_none().items_end().gap(2)
+              .child(this.stateTag(t, a.status, a.since))
+              .when(Boolean(this.contextTag(t, a.address)), (x) => x.child(this.contextTag(t, a.address)))))
             .when(hovered, (el) => el
               .child(this.iconButton(t, `vp-pin-${a.address}`, ICON(a.pinned ? "pin-off" : "pin"), a.pinned ? "Desfijar" : "Fijar arriba",
                 () => run("terminal.pin", { terminal: a.address, pinned: !a.pinned }), a.pinned ? t.accent : undefined))

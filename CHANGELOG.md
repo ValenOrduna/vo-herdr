@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.4.0
+
+- **Context per agent.** Every Claude and Codex agent shows how full its context window is,
+  in its project card and in the Agentes list: a small bar and `62%`, dim, amber from 60 %, red
+  from 80 %. The tooltip says the tokens (`124k de 200k`) and what to do: close the phase and
+  `/clear` (Codex: `/new`), or `/compact` if you must keep going. One toast per session at 80 %.
+- **How.** `app/hooks/vo-context.py` runs from Claude Code's and Codex's own hooks (session
+  start, prompt, after each tool, stop), reads the last model response's input tokens from the
+  transcript tail and writes `~/.local/state/vo-herdr/context/<terminal>.json`, keyed by
+  Herdr's terminal id. Outside Herdr it does nothing; it never fails the agent.
+- **Installer.** Adds the hooks for your enabled agents (yours stay; re-installs never
+  duplicate them), backs up `~/.claude/settings.json` and `~/.codex/hooks.json`, and
+  `--no-context` leaves them out. Codex asks once to trust a new hook (`/hooks`). Uninstall
+  removes only vo-herdr's entries.
+- **Ajustes de VO** gets a «Contexto de cada agente» switch. Antigravity has no token data to
+  read, so it shows none.
+
 ## 1.3.0
 
 Your agents, your panels. Someone who only uses Claude no longer sees Codex or Antigravity

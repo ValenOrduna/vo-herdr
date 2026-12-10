@@ -31,6 +31,9 @@ next install (the installer backs them up to `.vo-herdr-backups/` first).
   key `vo.prefs` is its live copy (`kit.js` `prefs()`, `enabledAgents()`, `savePrefs()`).
   `vo-ajustes` (⌥⌘,, `vo-tabs.settings`) edits both. Every agent picker, the board, Límites and
   the presets read `enabledAgents()`; never list `AGENTS` directly in UI.
+- Context per agent: `vo-context.py` here runs from Claude's (`~/.claude/settings.json`) and
+  Codex's (`~/.codex/hooks.json`) hooks and writes `~/.local/state/vo-herdr/context/<address>.json`
+  (address = `HC_TERMINAL_ID`). `vo-proyectos` reads them every 5 s (`kit.js` `readContext`).
 - `kit.js` in every VO mod is a copy of the repo's `app/shared/kit.js` (mods cannot import
   across folders). Change it in the repo.
 
