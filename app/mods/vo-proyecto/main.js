@@ -115,7 +115,11 @@ export default class VoProyecto extends View {
     });
   }
 
-  submit() {
+  // Opens the agent, then closes the dialog. The launch must be awaited first: it reads the
+  // stage model (`vos config models`) before creating the terminal, and Herdr cancels an
+  // overlay's pending work when it closes, so closing early meant no terminal at all.
+  async submit() {
+    if (this.launching) return;
     const list = choices();
     const agent = list.find((a) => a.key === this.agent) ?? list[0];
     if (this.mode === "proyecto" && !this.folder) { this.error = "Elegí una carpeta primero."; return; }
@@ -128,7 +132,7 @@ export default class VoProyecto extends View {
       const where = this.mode === "proyecto"
         ? { newSpace: { name: this.name.value().trim() || baseName(this.folder), folder: this.folder }, folder: this.folder }
         : { space: this.space()?.id, folder: this.folder };
-      launchPipelineTab({ agent, ticket: null, ...where });
+      if (!(await this.launch(() => launchPipelineTab({ agent, ticket: null, ...where })))) return;
       if (this.mode === "proyecto") this.remember(this.folder);
       localStorage.setItem(LAST, agent.key);
       localStorage.setItem(LAST_MODE, mode);
@@ -137,14 +141,28 @@ export default class VoProyecto extends View {
     }
     if (this.mode === "proyecto") {
       const name = this.name.value().trim() || baseName(this.folder);
-      launchAgentTab({ agent, mode, task, newSpace: { name, folder: this.folder } });
+      if (!(await this.launch(() => launchAgentTab({ agent, mode, task, newSpace: { name, folder: this.folder } })))) return;
       this.remember(this.folder);
     } else {
-      launchAgentTab({ agent, mode, task, space: this.space()?.id, folder: this.folder });
+      if (!(await this.launch(() => launchAgentTab({ agent, mode, task, space: this.space()?.id, folder: this.folder })))) return;
     }
     localStorage.setItem(LAST, agent.key);
     if (mode) localStorage.setItem(LAST_MODE, mode);
     this.close();
+  }
+
+  // Runs one launch while the dialog stays open; false (with the error shown) when it failed.
+  async launch(start) {
+    this.launching = true;
+    try {
+      await start();
+      return true;
+    } catch (e) {
+      this.error = `No se pudo abrir el agente: ${String(e?.message ?? e).slice(0, 160)}`;
+      return false;
+    } finally {
+      this.launching = false;
+    }
   }
 
   // Recent project folders (newest first), shared with every mod so closed projects come back in a click.
@@ -295,6 +313,6 @@ export default class VoProyecto extends View {
           .on_click(() => this.others()).child("Otros programas…"))
         .child(div().flex_1())
         .child(button("vp-cancel", "Cancelar", false, () => this.close()))
-        .child(button("vp-create", project ? "Crear proyecto" : "Abrir agente", true, (_e, cx) => { this.submit(); cx.notify(); })));
+        .child(button("vp-create", this.launching ? "Abriendo…" : project ? "Crear proyecto" : "Abrir agente", true, (_e, cx) => { this.submit(); cx.notify(); })));
   }
 }

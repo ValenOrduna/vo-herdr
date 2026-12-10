@@ -53,6 +53,17 @@ for (const m of mods) {
 }
 ok(`${mods.length} VO mods`);
 
+console.log("Launches from dialogs");
+// A dialog that closes itself cancels its pending work, and launchAgentTab/launchPipelineTab are
+// async (they read the stage model first): an un-awaited launch never opens the terminal.
+for (const m of ["vo-proyecto"]) {
+  const src = readFileSync(join(MODS, m, "main.js"), "utf8");
+  const bare = [...src.matchAll(/(^|[^\w.])(launchAgentTab|launchPipelineTab)\(/gm)]
+    .filter((x) => !/await\s+$|=>\s*$/.test(src.slice(Math.max(0, x.index - 40), x.index + x[1].length)));
+  if (bare.length) fail(`${m}: ${bare.length} launch call(s) not awaited before the dialog closes`);
+}
+ok("dialog launches are awaited");
+
 console.log("Commands and shortcuts");
 const router = readFileSync(join(MODS, "vo-tabs", "main.js"), "utf8");
 const handled = new Set([...router.matchAll(/case "([a-z-]+)":/g)].map((m) => m[1]));
