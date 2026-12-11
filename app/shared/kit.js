@@ -172,7 +172,7 @@ export const MODES = [
   { key: "hitl", label: "Human in the loop", tag: "HITL", color: "#2F9E6E", skill: "vo-implement",
     hint: "Construye con vos: te pregunta lo que no entiende y las decisiones, no cada comando." },
   { key: "auto", label: "Autónomo", tag: "Auto", color: "#8B5CF6", skill: "vo-harness",
-    hint: "Trabaja solo de punta a punta, cada etapa con su modelo, y frena en «para revisar»: sin push, PR ni merge." },
+    hint: "Le das la tarea y trabaja solo: arma su spec y sus tickets, implementa, verifica y revisa. Frena en «para revisar»: sin push, PR ni merge." },
   { key: "review", label: "Review", tag: "Review", color: "#0EA5E9", skill: "vo-review",
     hint: "Revisa el diff en Spec, Standards y Safety. Solo lee: no edita archivos." },
 ];
@@ -244,11 +244,11 @@ export function modeTask(mode, { typed = "", preset = null, ticket = null, vo = 
   typed = typed.trim();
   if (mode === "auto") {
     const rules = "Stop at ready-for-review: no push, PR or merge. Stop and ask only for credentials, production actions or a BLOCKED gate.";
+    if (!typed) return { error: "Un agente autónomo necesita una tarea: escribila abajo y arranca solo." };
     if (vo) {
-      const what = ticket ? `ticket ${ticket}` : "the next AFK ticket (vo next --afk)";
-      return { task: `Use vo-harness. You are pre-authorized for this run, so skip the confirmation gate: ${what}, with the project's configured budgets, on an isolated branch. ${rules}${typed ? `\nAlso: ${typed}` : ""}` };
+      return { task: `You are fully autonomous and pre-authorized for this run: never ask me questions or for confirmation. Do not read or pick up existing tickets (no vo next); this task is your only input.\n`
+        + `Do it end to end yourself: 1) write the spec (vo-spec), 2) split it into your own tracer-bullet tickets (vo-tickets, mode AFK), 3) implement each with vo-harness on an isolated branch, with vo-verify and vo-review. ${rules}\nTask: ${typed}` };
     }
-    if (!typed) return { error: "Un agente autónomo necesita una tarea: escribila abajo (o abrí un proyecto VO)." };
     return { task: `Work on this task autonomously until it is done, without asking me to confirm each step. Check your work with the project's tests. ${rules}\nTask: ${typed}` };
   }
   if (mode === "review") {

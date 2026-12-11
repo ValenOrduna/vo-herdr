@@ -9,7 +9,7 @@ import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { props, closeOverlay, openOverlay, theme, spaces, panes, run, pickFolder, checking, shared, setShared } from "herdr";
 import {
   SHELL, PRESETS, presetTask, baseName, tilde, gitRoot, board, placeOf, enabledAgents, prefs,
-  MODES, modeByKey, modeTask, launchAgentTab, launchPipelineTab,
+  MODES, modeByKey, modeTask, launchAgentTab,
 } from "./kit.js";
 
 // Only the agents this person uses (Ajustes de VO), plus a plain terminal.
@@ -126,19 +126,7 @@ export default class VoProyecto extends View {
     const { task, error } = this.firstMessage(agent);
     if (error) { this.error = error; return; }
     const mode = agent.argv ? this.agentMode : null; // a plain terminal has no mode
-    // Autónomo in a VO project runs the multi-model pipeline. Extra instructions need a
-    // conversation, so with typed text it stays one vo-harness session (on the implement model).
-    if (mode === "auto" && this.workflow() && this.vo && !this.task.value().trim()) {
-      const where = this.mode === "proyecto"
-        ? { newSpace: { name: this.name.value().trim() || baseName(this.folder), folder: this.folder }, folder: this.folder }
-        : { space: this.space()?.id, folder: this.folder };
-      if (!(await this.launch(() => launchPipelineTab({ agent, ticket: null, ...where })))) return;
-      if (this.mode === "proyecto") this.remember(this.folder);
-      localStorage.setItem(LAST, agent.key);
-      localStorage.setItem(LAST_MODE, mode);
-      this.close();
-      return;
-    }
+    // Autónomo: the typed task is the only input; the agent writes its own spec and tickets (modeTask).
     if (this.mode === "proyecto") {
       const name = this.name.value().trim() || baseName(this.folder);
       if (!(await this.launch(() => launchAgentTab({ agent, mode, task, newSpace: { name, folder: this.folder } })))) return;
@@ -246,7 +234,7 @@ export default class VoProyecto extends View {
     };
     const currentMode = modeByKey(this.agentMode);
     const taskHint = this.agentMode === "auto"
-      ? (flowOn && this.vo ? "opcional: toma el próximo ticket AFK" : "obligatoria fuera de un proyecto VO")
+      ? "obligatoria: el agente arma spec y tickets solo"
       : "opcional";
     const folderRow = h_flex().id("vp-folder").h(36).px(10).gap(8).items_center().rounded(9).border_1()
       .border_color(t.input).bg(t.background).cursor_pointer().hover((s) => s.border_color(t.accent))
